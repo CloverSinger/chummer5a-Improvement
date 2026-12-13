@@ -40,10 +40,22 @@ public partial class CharacterWindow : Window
             Roles(character) + "\n" +
             Priorities(character);
 
-        List<string> attributes = new List<string>();
-        foreach (CharacterNode attribute in character.Attributes)
-            attributes.Add(attribute.Field("name") + "  " + attribute.Field("metatypemin") + "/" + attribute.Field("metatypemax") + "  " + attribute.Field("base") + "  " + attribute.Field("totalvalue"));
-        List(this, "AttributeList").ItemsSource = attributes;
+        List<CharacterNode> attributes = new List<CharacterNode>(character.Attributes);
+        List<string> attributeLines = new List<string>();
+        foreach (string name in new[] { "BOD", "AGI", "REA", "STR", "WIL", "LOG", "INT", "CHA" })
+        {
+            for (int i = 0; i < attributes.Count; i++)
+            {
+                if (attributes[i].Field("name") != name)
+                    continue;
+                attributeLines.Add(AttributeLine(attributes[i]));
+                attributes.RemoveAt(i);
+                break;
+            }
+        }
+        foreach (CharacterNode attribute in attributes)
+            attributeLines.Add(AttributeLine(attribute));
+        List(this, "AttributeList").ItemsSource = attributeLines;
 
         List(this, "QualityList").ItemsSource = QualityLines(character);
 
@@ -170,6 +182,11 @@ public partial class CharacterWindow : Window
             sustained.Add(name + "  force " + item.Field("force") + "  hits " + item.Field("nethits"));
         }
         List(this, "SustainedList").ItemsSource = sustained;
+    }
+
+    private static string AttributeLine(CharacterNode attribute)
+    {
+        return attribute.Field("name") + "  " + attribute.Field("metatypemin") + "/" + attribute.Field("metatypemax") + "  " + attribute.Field("base") + "  " + attribute.Field("totalvalue");
     }
 
     private static string Roles(CharacterFile character)
