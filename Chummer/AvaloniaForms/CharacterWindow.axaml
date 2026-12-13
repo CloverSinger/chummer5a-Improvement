@@ -8,16 +8,26 @@
     <TextBlock x:Name="Footer" DockPanel.Dock="Bottom" TextWrapping="Wrap" Margin="0,12,0,0"/>
     <TabControl>
       <TabItem Header="Common">
-        <Grid ColumnDefinitions="*,*">
-          <DockPanel Grid.Column="0" Margin="0,0,6,0">
-            <TextBlock DockPanel.Dock="Top" Text="Attributes" FontWeight="Bold" Margin="0,0,0,6"/>
-            <ListBox x:Name="AttributeList"/>
-          </DockPanel>
-          <DockPanel Grid.Column="1" Margin="6,0,0,0">
-            <TextBlock DockPanel.Dock="Top" Text="Qualities" FontWeight="Bold" Margin="0,0,0,6"/>
-            <ListBox x:Name="QualityList"/>
-          </DockPanel>
-        </Grid>
+        <DockPanel>
+            <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+                <TextBlock Text="Physical" FontWeight="Bold"/>
+                <WrapPanel x:Name="PhysicalCM"/>
+                <TextBlock x:Name="PhysicalCMLabel" Margin="0,4,0,8"/>
+                <TextBlock Text="Stun" FontWeight="Bold"/>
+                <WrapPanel x:Name="StunCM"/>
+                <TextBlock x:Name="StunCMLabel" Margin="0,4,0,0"/>
+            </StackPanel>
+            <Grid ColumnDefinitions="*,*">
+              <DockPanel Grid.Column="0" Margin="0,0,6,0">
+                <TextBlock DockPanel.Dock="Top" Text="Attributes" FontWeight="Bold" Margin="0,0,0,6"/>
+                <ListBox x:Name="AttributeList"/>
+              </DockPanel>
+              <DockPanel Grid.Column="1" Margin="6,0,0,0">
+                <TextBlock DockPanel.Dock="Top" Text="Qualities" FontWeight="Bold" Margin="0,0,0,6"/>
+                <ListBox x:Name="QualityList"/>
+              </DockPanel>
+            </Grid>
+        </DockPanel>
       </TabItem>
       <TabItem Header="Skills">
         <TabControl>

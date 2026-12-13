@@ -70,6 +70,7 @@ public sealed class CharacterFile
     public string PriorityTalent => Field("prioritytalent");
     public string PhysicalCM => ChildField("calculatedvalues", "physicalcm");
     public string StunCM => ChildField("calculatedvalues", "stuncm");
+    public string PhysicalCMOverflow => ChildField("calculatedvalues", "physicalcmoverflow");
     public string PhysicalCMFilled => Field("physicalcmfilled");
     public string StunCMFilled => Field("stuncmfilled");
     public string Magician => Field("magician");
@@ -185,6 +186,16 @@ public sealed class CharacterFile
             _character = XDocument.Load(reader).Root;
         }
 
+    }
+
+    public void SetField(string name, string value)
+    {
+        if (_character == null)
+            return;
+        XElement child = _character.Element(name);
+        if (child == null)
+            _character.Add(child = new XElement(name));
+        child.Value = value;
     }
 
     private string Field(string name)

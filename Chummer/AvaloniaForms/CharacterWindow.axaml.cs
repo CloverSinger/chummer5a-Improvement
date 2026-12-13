@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Markup.Xaml;
+using Avalonia.Media;
 
 namespace Chummer.AvaloniaForms;
 
@@ -40,6 +42,21 @@ public partial class CharacterWindow : Window
             "Physical " + character.PhysicalCMFilled + "/" + character.PhysicalCM + "    Stun " + character.StunCMFilled + "/" + character.StunCM + "\n" +
             Roles(character) + "\n" +
             Priorities(character);
+
+        FillMonitor(
+            this.FindControl<WrapPanel>("PhysicalCM"),
+            this.FindControl<TextBlock>("PhysicalCMLabel"),
+            Count(character.PhysicalCM),
+            Count(character.PhysicalCMOverflow),
+            Count(character.PhysicalCMFilled),
+            filled => character.SetField("physicalcmfilled", filled.ToString()));
+        FillMonitor(
+            this.FindControl<WrapPanel>("StunCM"),
+            this.FindControl<TextBlock>("StunCMLabel"),
+            Count(character.StunCM),
+            0,
+            Count(character.StunCMFilled),
+            filled => character.SetField("stuncmfilled", filled.ToString()));
 
         List<CharacterNode> attributes = new List<CharacterNode>(character.Attributes);
         List<string> attributeLines = new List<string>();
@@ -198,6 +215,41 @@ public partial class CharacterWindow : Window
             sustained.Add(name + "  force " + item.Field("force") + "  hits " + item.Field("nethits"));
         }
         List(this, "SustainedList").ItemsSource = sustained;
+    }
+
+    private static void FillMonitor(WrapPanel panel, TextBlock label, int max, int overflow, int filled, Action<int> write)
+    {
+        if (overflow < 0)
+            overflow = 0;
+        int count = filled;
+        int total = max + overflow;
+        Button[] boxes = new Button[total];
+        void Paint()
+        {
+            for (int i = 0; i < boxes.Length; i++)
+                boxes[i].Background = i < count ? Brushes.Black : Brushes.White;
+            label.Text = count + " / " + max;
+        }
+        for (int i = 0; i < total; i++)
+        {
+            int box = i + 1;
+            Button button = new Button { Width = 28, Height = 28, Margin = new Thickness(2) };
+            button.Click += (_, __) =>
+            {
+                count = box > count ? box : box - 1;
+                write(count);
+                Paint();
+            };
+            boxes[i] = button;
+            panel.Children.Add(button);
+        }
+        Paint();
+    }
+
+    private static int Count(string text)
+    {
+        int.TryParse(text, out int value);
+        return value;
     }
 
     private static string AttributeLine(CharacterNode attribute)
