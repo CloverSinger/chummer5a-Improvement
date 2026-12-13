@@ -63,6 +63,30 @@ public sealed class CharacterFile
     public string Skin => Field("skin");
     public string Hair => Field("hair");
     public string PlayerName => Field("playername");
+    public string DescriptionText => Field("description");
+    public string Background => Field("background");
+    public string Concept => Field("concept");
+    public string Notes => Field("notes");
+    public string GameNotes => Field("gamenotes");
+    public string Karma => Field("karma");
+    public string Nuyen => Field("nuyen");
+    public string StreetCred => Field("streetcred");
+    public string Notoriety => Field("notoriety");
+    public string PublicAwareness => Field("publicawareness");
+    public string InitiateGrade => Field("initiategrade");
+    public string SubmersionGrade => Field("submersiongrade");
+    public string TotalEssence => Field("totaless");
+    public string GroupName => Field("groupname");
+    public string PrimaryArm => Field("primaryarm");
+
+    public CharacterNode Tradition
+    {
+        get
+        {
+            XElement tradition = _character?.Element("tradition");
+            return tradition == null ? null : new CharacterNode(tradition);
+        }
+    }
 
     public IEnumerable<CharacterNode> Attributes => Children("attributes", "attribute");
     public IEnumerable<CharacterNode> Skills => Nested("newskills", "skills", "skill");
@@ -84,6 +108,14 @@ public sealed class CharacterFile
     public IEnumerable<CharacterNode> Lifestyles => Children("lifestyles", "lifestyle");
     public IEnumerable<CharacterNode> Vehicles => Children("vehicles", "vehicle");
     public IEnumerable<CharacterNode> Contacts => Children("contacts", "contact");
+    public IEnumerable<CharacterNode> Spirits => Children("spirits", "spirit");
+    public IEnumerable<CharacterNode> AIPrograms => Children("aiprograms", "aiprogram");
+    public IEnumerable<CharacterNode> LimitModifiers => Children("limitmodifiers", "limitmodifier");
+    public IEnumerable<CharacterNode> Arts => Children("arts", "art");
+    public IEnumerable<CharacterNode> Enhancements => Children("enhancements", "enhancement");
+    public IEnumerable<CharacterNode> InitiationGrades => Children("initiationgrades", "initiationgrade");
+    public IEnumerable<CharacterNode> MentorSpirits => Children("mentorspirits", "mentorspirit");
+    public IEnumerable<CharacterNode> Expenses => Children("expenses", "expense");
 
     public void FromXml(string xml)
     {

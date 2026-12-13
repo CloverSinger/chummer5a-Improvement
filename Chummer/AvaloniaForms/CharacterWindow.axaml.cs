@@ -25,6 +25,15 @@ public partial class CharacterWindow : Window
             "Height " + character.Height + "    Weight " + character.Weight + "\n" +
             "Player " + character.PlayerName;
 
+        TextBlock footer = this.FindControl<TextBlock>("Footer");
+        footer.Text =
+            "Karma " + character.Karma + "    Nuyen " + character.Nuyen + "\n" +
+            "Street Cred " + character.StreetCred + "    Notoriety " + character.Notoriety + "    Public Awareness " + character.PublicAwareness + "\n" +
+            "Essence " + character.TotalEssence + "    Initiate " + character.InitiateGrade + "    Submersion " + character.SubmersionGrade +
+            "    Primary Arm " + character.PrimaryArm +
+            (character.GroupName.Length == 0 ? string.Empty : "    Group " + character.GroupName) +
+            (character.Tradition == null ? string.Empty : "    Tradition " + character.Tradition.Field("name"));
+
         List<string> attributes = new List<string>();
         foreach (CharacterNode attribute in character.Attributes)
             attributes.Add(attribute.Field("name") + "  " + attribute.Field("metatypemin") + "/" + attribute.Field("metatypemax") + "  " + attribute.Field("base") + "  " + attribute.Field("totalvalue"));
@@ -59,10 +68,30 @@ public partial class CharacterWindow : Window
         List(this, "MartialArtList").ItemsSource = martialArts;
 
         List(this, "SpellList").ItemsSource = Lines(character.Spells, "category", "type", "range", "damage", "dv");
+        StringBuilder mentors = new StringBuilder();
+        foreach (CharacterNode mentor in character.MentorSpirits)
+        {
+            if (mentors.Length > 0)
+                mentors.Append(", ");
+            mentors.Append(mentor.Field("name"));
+        }
+        this.FindControl<TextBlock>("MentorLine").Text = mentors.Length == 0 ? string.Empty : "Mentor Spirit  " + mentors;
+        List(this, "SpiritList").ItemsSource = Lines(character.Spirits, "type", "force", "services", "bound");
         List(this, "PowerList").ItemsSource = Lines(character.Powers, "extra", "rating");
         List(this, "ComplexFormList").ItemsSource = Lines(character.ComplexForms, "target", "duration", "fv");
         List(this, "CritterPowerList").ItemsSource = Lines(character.CritterPowers, "extra");
+        List(this, "LimitList").ItemsSource = Lines(character.LimitModifiers, "limit", "bonus", "condition");
+        List<string> grades = new List<string>();
+        foreach (CharacterNode grade in character.InitiationGrades)
+        {
+            string kind = grade.Field("res") == "True" ? "Submersion" : "Initiation";
+            grades.Add(kind + " " + grade.Field("grade"));
+        }
+        List(this, "InitiationGradeList").ItemsSource = grades;
         List(this, "MetamagicList").ItemsSource = Lines(character.Metamagics);
+        List(this, "ArtList").ItemsSource = Lines(character.Arts);
+        List(this, "EnhancementList").ItemsSource = Lines(character.Enhancements);
+        List(this, "AIProgramList").ItemsSource = Lines(character.AIPrograms, "extra", "requiresprogram");
 
         List<string> cyberwares = new List<string>();
         foreach (CharacterNode cyberware in character.Cyberwares)
@@ -92,12 +121,34 @@ public partial class CharacterWindow : Window
 
         List(this, "DrugList").ItemsSource = Lines(character.Drugs);
         List(this, "LifestyleList").ItemsSource = Lines(character.Lifestyles, "cost");
-        List(this, "VehicleList").ItemsSource = Lines(character.Vehicles, "category");
+        List<string> vehicles = new List<string>();
+        foreach (CharacterNode vehicle in character.Vehicles)
+        {
+            vehicles.Add(Join(vehicle, "category"));
+            foreach (CharacterNode mod in vehicle.Children("mods", "mod"))
+                vehicles.Add("    " + mod.Field("name"));
+            foreach (CharacterNode gear in vehicle.Children("gears", "gear"))
+                AddGear(vehicles, gear, "    ");
+            foreach (CharacterNode weapon in vehicle.Children("weapons", "weapon"))
+                AddWeapon(vehicles, weapon, "    ");
+        }
+        List(this, "VehicleList").ItemsSource = vehicles;
 
         List<string> contacts = new List<string>();
         foreach (CharacterNode contact in character.Contacts)
-            contacts.Add(Join(contact, "role", "connection", "loyalty"));
+            contacts.Add(Join(contact, "role", "connection", "loyalty", "metatype", "location"));
         List(this, "ContactList").ItemsSource = contacts;
+
+        this.FindControl<TextBlock>("InfoConcept").Text = character.Concept;
+        this.FindControl<TextBlock>("InfoDescription").Text = character.DescriptionText;
+        this.FindControl<TextBlock>("InfoBackground").Text = character.Background;
+        this.FindControl<TextBlock>("InfoNotes").Text = character.Notes;
+        this.FindControl<TextBlock>("InfoGameNotes").Text = character.GameNotes;
+
+        List<string> expenses = new List<string>();
+        foreach (CharacterNode expense in character.Expenses)
+            expenses.Add(expense.Field("date") + "  " + expense.Field("amount") + "  " + expense.Field("type") + "  " + expense.Field("reason"));
+        List(this, "ExpenseList").ItemsSource = expenses;
     }
 
     private static ListBox List(Window window, string name)
