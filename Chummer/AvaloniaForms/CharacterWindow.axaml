@@ -126,6 +126,12 @@
       <TabItem Header="Expenses">
         <ListBox x:Name="ExpenseList"/>
       </TabItem>
+      <TabItem Header="Calendar">
+        <ListBox x:Name="CalendarList"/>
+      </TabItem>
+      <TabItem Header="Sustained">
+        <ListBox x:Name="SustainedList"/>
+      </TabItem>
     </TabControl>
   </DockPanel>
 </Window>

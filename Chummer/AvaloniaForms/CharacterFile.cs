@@ -55,6 +55,27 @@ public sealed class CharacterFile
     public bool Created => string.Equals(Field("created"), "True", StringComparison.Ordinal);
     public string Alias => Field("alias");
     public string Metatype => Field("metatype");
+    public string Metavariant => Field("metavariant");
+    public string Movement => Field("movement");
+    public string Walk => Field("walk");
+    public string Run => Field("run");
+    public string Sprint => Field("sprint");
+    public string BuildMethod => Field("buildmethod");
+    public string PriorityMetatype => Field("prioritymetatype");
+    public string PriorityAttributes => Field("priorityattributes");
+    public string PrioritySpecial => Field("priorityspecial");
+    public string PrioritySkills => Field("priorityskills");
+    public string PriorityResources => Field("priorityresources");
+    public string PriorityTalent => Field("prioritytalent");
+    public string PhysicalCM => ChildField("calculatedvalues", "physicalcm");
+    public string StunCM => ChildField("calculatedvalues", "stuncm");
+    public string PhysicalCMFilled => Field("physicalcmfilled");
+    public string StunCMFilled => Field("stuncmfilled");
+    public string Magician => Field("magician");
+    public string Adept => Field("adept");
+    public string Technomancer => Field("technomancer");
+    public string AdvancedPrograms => Field("ai");
+    public string Critter => Field("critter");
     public string Gender => Field("gender");
     public string Age => Field("age");
     public string Eyes => Field("eyes");
@@ -116,6 +137,37 @@ public sealed class CharacterFile
     public IEnumerable<CharacterNode> InitiationGrades => Children("initiationgrades", "initiationgrade");
     public IEnumerable<CharacterNode> MentorSpirits => Children("mentorspirits", "mentorspirit");
     public IEnumerable<CharacterNode> Expenses => Children("expenses", "expense");
+    public IEnumerable<CharacterNode> Calendar => Children("calendar", "week");
+    public IEnumerable<CharacterNode> Sustained => Children("sustainedobjects", "sustainedobject");
+
+    public IEnumerable<string> PrioritySkillChoices
+    {
+        get
+        {
+            if (_character == null)
+                yield break;
+            XElement parent = _character.Element("priorityskills");
+            if (parent == null)
+                yield break;
+            foreach (XElement skill in parent.Elements("priorityskill"))
+            {
+                if (skill.Value.Length > 0)
+                    yield return skill.Value;
+            }
+        }
+    }
+
+    public string NameOf(string guid)
+    {
+        if (_character == null || string.IsNullOrEmpty(guid))
+            return string.Empty;
+        foreach (XElement id in _character.Descendants("guid"))
+        {
+            if (id.Value == guid)
+                return id.Parent?.Element("name")?.Value ?? string.Empty;
+        }
+        return string.Empty;
+    }
 
     public void FromXml(string xml)
     {
@@ -131,6 +183,11 @@ public sealed class CharacterFile
     private string Field(string name)
     {
         return CharacterNode.Read(_character, name);
+    }
+
+    private string ChildField(string parent, string name)
+    {
+        return CharacterNode.Read(_character?.Element(parent), name);
     }
 
     private IEnumerable<CharacterNode> Children(string container, string item)

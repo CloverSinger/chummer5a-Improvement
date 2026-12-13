@@ -20,7 +20,9 @@ public partial class CharacterWindow : Window
             identity += " (" + character.Alias + ")";
         description.Text =
             identity + "\n" +
-            character.Metatype + "    " + character.Gender + "    " + character.Age + "\n" +
+            character.Metatype +
+            (character.Metavariant.Length == 0 ? string.Empty : " (" + character.Metavariant + ")") +
+            "    " + character.Gender + "    " + character.Age + "\n" +
             "Eyes " + character.Eyes + "    Hair " + character.Hair + "    Skin " + character.Skin + "\n" +
             "Height " + character.Height + "    Weight " + character.Weight + "\n" +
             "Player " + character.PlayerName;
@@ -32,7 +34,11 @@ public partial class CharacterWindow : Window
             "Essence " + character.TotalEssence + "    Initiate " + character.InitiateGrade + "    Submersion " + character.SubmersionGrade +
             "    Primary Arm " + character.PrimaryArm +
             (character.GroupName.Length == 0 ? string.Empty : "    Group " + character.GroupName) +
-            (character.Tradition == null ? string.Empty : "    Tradition " + character.Tradition.Field("name"));
+            (character.Tradition == null ? string.Empty : "    Tradition " + character.Tradition.Field("name") + " " + character.Tradition.Field("drain")) + "\n" +
+            "Walk " + character.Walk + "    Run " + character.Run + "    Sprint " + character.Sprint + "\n" +
+            "Physical " + character.PhysicalCMFilled + "/" + character.PhysicalCM + "    Stun " + character.StunCMFilled + "/" + character.StunCM + "\n" +
+            Roles(character) + "\n" +
+            Priorities(character);
 
         List<string> attributes = new List<string>();
         foreach (CharacterNode attribute in character.Attributes)
@@ -149,6 +155,76 @@ public partial class CharacterWindow : Window
         foreach (CharacterNode expense in character.Expenses)
             expenses.Add(expense.Field("date") + "  " + expense.Field("amount") + "  " + expense.Field("type") + "  " + expense.Field("reason"));
         List(this, "ExpenseList").ItemsSource = expenses;
+
+        List<string> weeks = new List<string>();
+        foreach (CharacterNode week in character.Calendar)
+            weeks.Add(week.Field("year") + " week " + week.Field("week") + "  " + week.Field("notes"));
+        List(this, "CalendarList").ItemsSource = weeks;
+
+        List<string> sustained = new List<string>();
+        foreach (CharacterNode item in character.Sustained)
+        {
+            string name = character.NameOf(item.Field("linkedobject"));
+            if (name.Length == 0)
+                name = item.Field("linkedobjecttype");
+            sustained.Add(name + "  force " + item.Field("force") + "  hits " + item.Field("nethits"));
+        }
+        List(this, "SustainedList").ItemsSource = sustained;
+    }
+
+    private static string Roles(CharacterFile character)
+    {
+        StringBuilder roles = new StringBuilder();
+        AddRole(roles, "Magician", character.Magician);
+        AddRole(roles, "Adept", character.Adept);
+        AddRole(roles, "Technomancer", character.Technomancer);
+        AddRole(roles, "AI", character.AdvancedPrograms);
+        AddRole(roles, "Critter", character.Critter);
+        if (character.BuildMethod.Length > 0)
+        {
+            if (roles.Length > 0)
+                roles.Append("    ");
+            roles.Append(character.BuildMethod);
+        }
+        return roles.ToString();
+    }
+
+    private static void AddRole(StringBuilder roles, string label, string value)
+    {
+        if (value != "True")
+            return;
+        if (roles.Length > 0)
+            roles.Append(", ");
+        roles.Append(label);
+    }
+
+    private static string Priorities(CharacterFile character)
+    {
+        StringBuilder line = new StringBuilder();
+        AddPriority(line, "Metatype", character.PriorityMetatype);
+        AddPriority(line, "Attributes", character.PriorityAttributes);
+        AddPriority(line, "Special", character.PrioritySpecial);
+        AddPriority(line, "Skills", character.PrioritySkills);
+        AddPriority(line, "Resources", character.PriorityResources);
+        AddPriority(line, "Talent", character.PriorityTalent);
+        foreach (string skill in character.PrioritySkillChoices)
+        {
+            if (line.Length > 0)
+                line.Append("    ");
+            line.Append(skill);
+        }
+        return line.ToString();
+    }
+
+    private static void AddPriority(StringBuilder line, string label, string value)
+    {
+        if (value.Length == 0)
+            return;
+        if (line.Length > 0)
+            line.Append("    ");
+        line.Append(label);
+        line.Append(" ");
+        line.Append(value);
     }
 
     private static ListBox List(Window window, string name)
