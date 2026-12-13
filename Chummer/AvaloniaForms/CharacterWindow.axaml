@@ -43,12 +43,15 @@
             </Grid>
           </TabItem>
           <TabItem Header="Knowledge">
-            <Grid>
-              <ListBox x:Name="KnowledgeList"/>
-              <ScrollViewer x:Name="KnowledgeEditor" IsVisible="False">
-                <StackPanel x:Name="KnowledgeRows" Spacing="4"/>
-              </ScrollViewer>
-            </Grid>
+            <DockPanel>
+              <Button x:Name="AddKnowledge" DockPanel.Dock="Top" Content="Add Knowledge Skill" HorizontalAlignment="Left" Margin="0,0,0,8" IsVisible="False"/>
+              <Grid>
+                <ListBox x:Name="KnowledgeList"/>
+                <ScrollViewer x:Name="KnowledgeEditor" IsVisible="False">
+                  <StackPanel x:Name="KnowledgeRows" Spacing="4"/>
+                </ScrollViewer>
+              </Grid>
+            </DockPanel>
           </TabItem>
           <TabItem Header="Groups">
             <Grid>

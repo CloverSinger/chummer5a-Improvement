@@ -191,6 +191,31 @@ public sealed class CharacterFile
         return string.Empty;
     }
 
+    public CharacterNode AddKnowledgeSkill(string name, string category)
+    {
+        if (_character == null)
+            return null;
+        XElement skills = _character.Element("newskills");
+        if (skills == null)
+            _character.Add(skills = new XElement("newskills"));
+        XElement container = skills.Element("knoskills");
+        if (container == null)
+            skills.Add(container = new XElement("knoskills"));
+        XElement skill = new XElement("skill",
+            new XElement("guid", Guid.NewGuid().ToString("D")),
+            new XElement("suid", Guid.NewGuid().ToString("D")),
+            new XElement("isknowledge", "True"),
+            new XElement("skillcategory", category),
+            new XElement("karma", "0"),
+            new XElement("base", "0"),
+            new XElement("notes"),
+            new XElement("buywithkarma", "False"),
+            new XElement("name", name),
+            new XElement("type", category));
+        container.Add(skill);
+        return new CharacterNode(skill);
+    }
+
     public void FromXml(string xml)
     {
         using (StringReader reader = new StringReader(xml))

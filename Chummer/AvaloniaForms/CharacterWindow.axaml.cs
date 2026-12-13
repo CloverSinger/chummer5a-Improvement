@@ -152,11 +152,36 @@ public partial class CharacterWindow : Window
             AddGrouped(skills, character.Skills, "skillcategory", skillCategories, (lines, skill, indent) => lines.Add(indent + SkillLine(character, skill)));
             List(this, "SkillList").ItemsSource = skills;
 
-            List<CharacterNode> knowledgeSkills = new List<CharacterNode>(character.KnowledgeSkills);
-            knowledgeSkills.AddRange(character.KnowsoftSkills);
-            List<string> knowledge = new List<string>();
-            AddGrouped(knowledge, knowledgeSkills, "skillcategory", knowledgeCategories, (lines, skill, indent) => lines.Add(indent + SkillLine(character, skill)));
-            List(this, "KnowledgeList").ItemsSource = knowledge;
+            void ShowKnowledge()
+            {
+                this.FindControl<ListBox>("KnowledgeList").IsVisible = false;
+                this.FindControl<ScrollViewer>("KnowledgeEditor").IsVisible = true;
+                StackPanel rows = this.FindControl<StackPanel>("KnowledgeRows");
+                rows.Children.Clear();
+                List<CharacterNode> remaining = new List<CharacterNode>(character.KnowledgeSkills);
+                HashSet<XElement> real = new HashSet<XElement>();
+                foreach (CharacterNode skill in remaining)
+                    real.Add(skill.Element);
+                remaining.AddRange(character.KnowsoftSkills);
+                foreach (string category in knowledgeCategories)
+                    AddKnowledgeLines(rows, remaining, category, real, SpendKarma, delta => ApplyKnowledge(delta, false));
+                while (remaining.Count > 0)
+                {
+                    string category = remaining[0].Field("skillcategory");
+                    AddKnowledgeLines(rows, remaining, category.Length == 0 ? "Other" : category, real, SpendKarma, delta => ApplyKnowledge(delta, false));
+                }
+            }
+            ShowKnowledge();
+            Button addCareerKnowledge = this.FindControl<Button>("AddKnowledge");
+            addCareerKnowledge.IsVisible = true;
+            addCareerKnowledge.Click += async (_, __) =>
+            {
+                string[] chosen = await AskKnowledgeSkill(knowledgeCategories);
+                if (chosen == null)
+                    return;
+                character.AddKnowledgeSkill(chosen[0], chosen[1]);
+                ShowKnowledge();
+            };
 
             List<string> groups = new List<string>();
             foreach (CharacterNode group in Ordered(character.SkillGroups, "name", groupOrder))
@@ -181,6 +206,21 @@ public partial class CharacterWindow : Window
                 knowledgeElements.Add(skill.Element);
             knowledgeSkills.AddRange(character.KnowsoftSkills);
             ShowSkillEditor("KnowledgeList", "KnowledgeEditor", "KnowledgeRows", knowledgeSkills, "skillcategory", knowledgeCategories, 1, 1, SpendKarma, delta => ApplyKnowledge(delta, false), null, knowledgeElements);
+            StackPanel knowledgeRows = this.FindControl<StackPanel>("KnowledgeRows");
+            Button addKnowledge = this.FindControl<Button>("AddKnowledge");
+            addKnowledge.IsVisible = true;
+            addKnowledge.Click += async (_, __) =>
+            {
+                string[] chosen = await AskKnowledgeSkill(knowledgeCategories);
+                if (chosen == null)
+                    return;
+                CharacterNode skill = character.AddKnowledgeSkill(chosen[0], chosen[1]);
+                if (skill == null)
+                    return;
+                knowledgeElements.Add(skill.Element);
+                Control row = KnowledgeSkillRow(skill, knowledgeCategories, SpendKarma, delta => ApplyKnowledge(delta, false));
+                PlaceKnowledgeRow(knowledgeRows, row, chosen[1]);
+            };
             ShowPointList("SkillGroupList", "SkillGroupEditor", "SkillGroupRows", Ordered(character.SkillGroups, "name", groupOrder), 6, (spentBase, spentKarma) => SkillKarmaCost(spentBase, spentBase + spentKarma, 5, 5), SpendKarma, SpendSkillGroupPoints, groupRanks);
         }
 
@@ -411,8 +451,184 @@ public partial class CharacterWindow : Window
             Action<int> spend = spendBase;
             if (spendOn != null && !spendOn.Contains(skill.Element))
                 spend = null;
-            rows.Children.Add(PointRow(SkillLabel(skill), string.Empty, skill, 6, false, (spentBase, spentKarma) => SkillKarmaCost(spentBase, spentBase + spentKarma, improve, newly), spendKarma, spend, group));
+            CharacterNode captured = skill;
+            Action<int> capturedSpend = spend;
+            Control row = null;
+            Action<Control> remove = null;
+            if (spendOn != null && spendOn.Contains(skill.Element))
+                remove = line => RemoveKnowledge(captured, line, spendKarma, capturedSpend);
+            row = PointRow(SkillLabel(skill), string.Empty, skill, 6, false, (spentBase, spentKarma) => SkillKarmaCost(spentBase, spentBase + spentKarma, improve, newly), spendKarma, spend, group, null, remove);
+            rows.Children.Add(row);
         }
+    }
+
+    private async System.Threading.Tasks.Task<string[]> AskKnowledgeSkill(string[] categories)
+    {
+        Window dialog = new Window
+        {
+            Title = "Knowledge Skill",
+            Width = 420,
+            Height = 220,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            CanResize = false
+        };
+        TextBox name = new TextBox { Watermark = "Name" };
+        ComboBox category = new ComboBox { ItemsSource = categories, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
+        Button add = new Button { Content = "Add", MinWidth = 72 };
+        Button cancel = new Button { Content = "Cancel", MinWidth = 72 };
+        add.Click += (_, __) => dialog.Close(true);
+        cancel.Click += (_, __) => dialog.Close(false);
+        StackPanel buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(add);
+        StackPanel panel = new StackPanel { Margin = new Thickness(12), Spacing = 8 };
+        panel.Children.Add(new TextBlock { Text = "Name" });
+        panel.Children.Add(name);
+        panel.Children.Add(new TextBlock { Text = "Category" });
+        panel.Children.Add(category);
+        panel.Children.Add(buttons);
+        dialog.Content = panel;
+        object result = await dialog.ShowDialog<object>(this);
+        if (!(result is bool accepted) || !accepted)
+            return null;
+        string skillName = name.Text == null ? string.Empty : name.Text.Trim();
+        if (skillName.Length == 0)
+            return null;
+        string skillCategory = category.SelectedItem as string;
+        if (string.IsNullOrEmpty(skillCategory))
+            skillCategory = categories[0];
+        return new[] { skillName, skillCategory };
+    }
+
+    private static Control KnowledgeSkillRow(CharacterNode skill, string[] categories, Action<int> spendKarma, Action<int> spendBase)
+    {
+        Grid grid = (Grid)PointRow(skill.Field("name"), string.Empty, skill, 6, false, (spentBase, spentKarma) => SkillKarmaCost(spentBase, spentBase + spentKarma, 1, 1), spendKarma, spendBase);
+        grid.ColumnDefinitions = ColumnDefinitions.Parse("2*,140,80,80,40");
+        TextBox name = new TextBox { Text = skill.Field("name"), VerticalAlignment = VerticalAlignment.Center };
+        name.TextChanged += (_, __) => skill.SetField("name", name.Text ?? string.Empty);
+        ComboBox category = new ComboBox { ItemsSource = categories, SelectedItem = skill.Field("skillcategory"), VerticalAlignment = VerticalAlignment.Center };
+        category.SelectionChanged += (_, __) =>
+        {
+            string chosen = category.SelectedItem as string;
+            if (string.IsNullOrEmpty(chosen) || chosen == skill.Field("skillcategory"))
+                return;
+            skill.SetField("skillcategory", chosen);
+            skill.SetField("type", chosen);
+            if (grid.Parent is StackPanel rows)
+                PlaceKnowledgeRow(rows, grid, chosen);
+        };
+        ReplaceColumn(grid, 0, name);
+        ReplaceColumn(grid, 1, category);
+        grid.ColumnDefinitions = ColumnDefinitions.Parse("2*,140,80,80,40,72");
+        Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
+        remove.Click += (_, __) => RemoveKnowledge(skill, grid, spendKarma, spendBase);
+        AddCell(grid, remove, 5);
+        return grid;
+    }
+
+    private static void AddKnowledgeLines(StackPanel rows, List<CharacterNode> remaining, string category, HashSet<XElement> real, Action<int> spendKarma, Action<int> spendBase)
+    {
+        List<CharacterNode> match = new List<CharacterNode>();
+        for (int i = 0; i < remaining.Count; i++)
+        {
+            if (remaining[i].Field("skillcategory") != category)
+                continue;
+            match.Add(remaining[i]);
+            remaining.RemoveAt(i);
+            i--;
+        }
+        if (match.Count == 0)
+            return;
+        rows.Children.Add(new TextBlock { Text = category, FontWeight = FontWeight.Bold, Margin = new Thickness(0, 8, 0, 2) });
+        foreach (CharacterNode skill in match)
+        {
+            Grid line = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,80,72") };
+            AddCell(line, new TextBlock { Text = SkillLabel(skill) + "  " + skill.Field("base") + " / " + skill.Field("karma"), VerticalAlignment = VerticalAlignment.Center }, 0);
+            if (real.Contains(skill.Element))
+            {
+                CharacterNode captured = skill;
+                Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
+                remove.Click += (_, __) => RemoveKnowledge(captured, line, spendKarma, spendBase);
+                AddCell(line, remove, 2);
+            }
+            rows.Children.Add(line);
+        }
+    }
+
+    private static void RemoveKnowledge(CharacterNode skill, Control row, Action<int> spendKarma, Action<int> spendBase)
+    {
+        int basePoints = Count(skill.Field("base"));
+        int karma = Count(skill.Field("karma"));
+        spendKarma(-SkillKarmaCost(basePoints, basePoints + karma, 1, 1));
+        if (spendBase != null)
+            spendBase(-basePoints);
+        if (skill.Element.Parent != null)
+            skill.Element.Remove();
+        if (row.Parent is StackPanel panel)
+        {
+            panel.Children.Remove(row);
+            RemoveEmptyKnowledgeHeaders(panel);
+        }
+    }
+
+    private static void PlaceKnowledgeRow(StackPanel rows, Control row, string category)
+    {
+        if (row.Parent is Panel parent)
+            parent.Children.Remove(row);
+        int header = -1;
+        for (int i = 0; i < rows.Children.Count; i++)
+        {
+            TextBlock block = rows.Children[i] as TextBlock;
+            if (block != null && block.FontWeight == FontWeight.Bold && block.Text == category)
+                header = i;
+        }
+        if (header < 0)
+        {
+            rows.Children.Add(new TextBlock { Text = category, FontWeight = FontWeight.Bold, Margin = new Thickness(0, 8, 0, 2) });
+            rows.Children.Add(row);
+            RemoveEmptyKnowledgeHeaders(rows);
+            return;
+        }
+        int insert = header + 1;
+        while (insert < rows.Children.Count)
+        {
+            TextBlock block = rows.Children[insert] as TextBlock;
+            if (block != null && block.FontWeight == FontWeight.Bold)
+                break;
+            insert++;
+        }
+        rows.Children.Insert(insert, row);
+        RemoveEmptyKnowledgeHeaders(rows);
+    }
+
+    private static void RemoveEmptyKnowledgeHeaders(StackPanel rows)
+    {
+        for (int i = rows.Children.Count - 1; i >= 0; i--)
+        {
+            TextBlock block = rows.Children[i] as TextBlock;
+            if (block == null || block.FontWeight != FontWeight.Bold)
+                continue;
+            bool hasSkill = i + 1 < rows.Children.Count;
+            if (hasSkill)
+            {
+                TextBlock next = rows.Children[i + 1] as TextBlock;
+                hasSkill = next == null || next.FontWeight != FontWeight.Bold;
+            }
+            if (!hasSkill)
+                rows.Children.RemoveAt(i);
+        }
+    }
+
+    private static void ReplaceColumn(Grid grid, int column, Control control)
+    {
+        for (int i = 0; i < grid.Children.Count; i++)
+        {
+            if (Grid.GetColumn(grid.Children[i]) != column)
+                continue;
+            grid.Children.RemoveAt(i);
+            break;
+        }
+        AddCell(grid, control, column);
     }
 
     private void ShowPointList(string listName, string editorName, string rowsName, IEnumerable<CharacterNode> nodes, int cap, Func<int, int, int> karmaCost, Action<int> spendKarma, Action<int> spendBase = null, Dictionary<string, GroupRanks> groups = null)
@@ -636,7 +852,7 @@ public partial class CharacterWindow : Window
         return string.Empty;
     }
 
-    private static Control PointRow(string label, string limits, CharacterNode node, int cap, bool hasTotal, Func<int, int, int> karmaCost, Action<int> spendKarma, Action<int> spendBase, GroupRanks group = null, Action changed = null)
+    private static Control PointRow(string label, string limits, CharacterNode node, int cap, bool hasTotal, Func<int, int, int> karmaCost, Action<int> spendKarma, Action<int> spendBase, GroupRanks group = null, Action changed = null, Action<Control> remove = null)
     {
         int basePoints = Count(node.Field("base"));
         int karma = Count(node.Field("karma"));
@@ -749,6 +965,13 @@ public partial class CharacterWindow : Window
         Grid.SetColumn(karmaBox, 3);
         grid.Children.Add(totalLabel);
         Grid.SetColumn(totalLabel, 4);
+        if (remove != null)
+        {
+            grid.ColumnDefinitions = ColumnDefinitions.Parse("2*,90,80,80,40,72");
+            Button button = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
+            button.Click += (_, __) => remove(grid);
+            AddCell(grid, button, 5);
+        }
         return grid;
     }
 
