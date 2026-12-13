@@ -1,25 +1,81 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="Chummer.AvaloniaForms.CharacterWindow"
-        Width="800" Height="600"
+        Width="1000" Height="700"
         WindowStartupLocation="CenterOwner">
   <DockPanel Margin="12">
-    <TextBlock x:Name="Description" DockPanel.Dock="Top" Margin="0,0,0,12"/>
+    <TextBlock x:Name="Description" DockPanel.Dock="Top" TextWrapping="Wrap" Margin="0,0,0,12"/>
     <TabControl>
-      <TabItem Header="Attributes">
-        <ListBox x:Name="AttributeList"/>
+      <TabItem Header="Common">
+        <Grid ColumnDefinitions="*,*">
+          <DockPanel Grid.Column="0" Margin="0,0,6,0">
+            <TextBlock DockPanel.Dock="Top" Text="Attributes" FontWeight="Bold" Margin="0,0,0,6"/>
+            <ListBox x:Name="AttributeList"/>
+          </DockPanel>
+          <DockPanel Grid.Column="1" Margin="6,0,0,0">
+            <TextBlock DockPanel.Dock="Top" Text="Qualities" FontWeight="Bold" Margin="0,0,0,6"/>
+            <ListBox x:Name="QualityList"/>
+          </DockPanel>
+        </Grid>
       </TabItem>
       <TabItem Header="Skills">
-        <ListBox x:Name="SkillList"/>
+        <TabControl>
+          <TabItem Header="Active">
+            <ListBox x:Name="SkillList"/>
+          </TabItem>
+          <TabItem Header="Knowledge">
+            <ListBox x:Name="KnowledgeList"/>
+          </TabItem>
+          <TabItem Header="Groups">
+            <ListBox x:Name="SkillGroupList"/>
+          </TabItem>
+        </TabControl>
       </TabItem>
-      <TabItem Header="Qualities">
-        <ListBox x:Name="QualityList"/>
+      <TabItem Header="Martial Arts">
+        <ListBox x:Name="MartialArtList"/>
       </TabItem>
       <TabItem Header="Spells">
         <ListBox x:Name="SpellList"/>
       </TabItem>
-      <TabItem Header="Gear">
-        <ListBox x:Name="GearList"/>
+      <TabItem Header="Powers">
+        <ListBox x:Name="PowerList"/>
+      </TabItem>
+      <TabItem Header="Complex Forms">
+        <ListBox x:Name="ComplexFormList"/>
+      </TabItem>
+      <TabItem Header="Critter Powers">
+        <ListBox x:Name="CritterPowerList"/>
+      </TabItem>
+      <TabItem Header="Metamagics">
+        <ListBox x:Name="MetamagicList"/>
+      </TabItem>
+      <TabItem Header="Cyberware">
+        <ListBox x:Name="CyberwareList"/>
+      </TabItem>
+      <TabItem Header="Street Gear">
+        <TabControl>
+          <TabItem Header="Gear">
+            <ListBox x:Name="GearList"/>
+          </TabItem>
+          <TabItem Header="Armor">
+            <ListBox x:Name="ArmorList"/>
+          </TabItem>
+          <TabItem Header="Weapons">
+            <ListBox x:Name="WeaponList"/>
+          </TabItem>
+          <TabItem Header="Drugs">
+            <ListBox x:Name="DrugList"/>
+          </TabItem>
+          <TabItem Header="Lifestyles">
+            <ListBox x:Name="LifestyleList"/>
+          </TabItem>
+        </TabControl>
+      </TabItem>
+      <TabItem Header="Vehicles">
+        <ListBox x:Name="VehicleList"/>
+      </TabItem>
+      <TabItem Header="Contacts">
+        <ListBox x:Name="ContactList"/>
       </TabItem>
     </TabControl>
   </DockPanel>

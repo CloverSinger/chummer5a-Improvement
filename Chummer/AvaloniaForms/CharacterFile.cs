@@ -71,9 +71,18 @@ public sealed class CharacterFile
     public IEnumerable<CharacterNode> SkillGroups => Nested("newskills", "groups", "group");
     public IEnumerable<CharacterNode> Qualities => Children("qualities", "quality");
     public IEnumerable<CharacterNode> Spells => Children("spells", "spell");
+    public IEnumerable<CharacterNode> Powers => Children("powers", "power");
+    public IEnumerable<CharacterNode> ComplexForms => Children("complexforms", "complexform");
+    public IEnumerable<CharacterNode> MartialArts => Children("martialarts", "martialart");
+    public IEnumerable<CharacterNode> CritterPowers => Children("critterpowers", "critterpower");
+    public IEnumerable<CharacterNode> Metamagics => Children("metamagics", "metamagic");
+    public IEnumerable<CharacterNode> Cyberwares => Children("cyberwares", "cyberware");
     public IEnumerable<CharacterNode> Armors => Children("armors", "armor");
     public IEnumerable<CharacterNode> Weapons => Children("weapons", "weapon");
     public IEnumerable<CharacterNode> Gears => Children("gears", "gear");
+    public IEnumerable<CharacterNode> Drugs => Children("drugs", "drug");
+    public IEnumerable<CharacterNode> Lifestyles => Children("lifestyles", "lifestyle");
+    public IEnumerable<CharacterNode> Vehicles => Children("vehicles", "vehicle");
     public IEnumerable<CharacterNode> Contacts => Children("contacts", "contact");
 
     public void FromXml(string xml)

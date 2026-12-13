@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Text;
 using Avalonia.Controls;
 using Avalonia.Markup.Xaml;
 
@@ -6,103 +7,217 @@ namespace Chummer.AvaloniaForms;
 
 public partial class CharacterWindow : Window
 {
-    private readonly TextBlock _description;
-    private readonly ListBox _attributeList;
-
     public CharacterWindow(CharacterFile character)
     {
         AvaloniaXamlLoader.Load(this);
-        _description = this.FindControl<TextBlock>("Description");
-        _attributeList = this.FindControl<ListBox>("AttributeList");
 
         string title = character.Alias.Length > 0 ? character.Alias : character.Name;
         Title = character.Created ? title + " — Career" : title + " — Create";
 
-        _description.Text =
-            character.Name + "\n" +
-            character.Metatype + "\n" +
-            character.Gender + "  " + character.Age;
+        TextBlock description = this.FindControl<TextBlock>("Description");
+        string identity = character.Name;
+        if (character.Alias.Length > 0)
+            identity += " (" + character.Alias + ")";
+        description.Text =
+            identity + "\n" +
+            character.Metatype + "    " + character.Gender + "    " + character.Age + "\n" +
+            "Eyes " + character.Eyes + "    Hair " + character.Hair + "    Skin " + character.Skin + "\n" +
+            "Height " + character.Height + "    Weight " + character.Weight + "\n" +
+            "Player " + character.PlayerName;
 
-        List<string> lines = new List<string>();
+        List<string> attributes = new List<string>();
         foreach (CharacterNode attribute in character.Attributes)
-            lines.Add(attribute.Field("name") + "  " + attribute.Field("totalvalue"));
-        _attributeList.ItemsSource = lines;
+            attributes.Add(attribute.Field("name") + "  " + attribute.Field("metatypemin") + "/" + attribute.Field("metatypemax") + "  " + attribute.Field("base") + "  " + attribute.Field("totalvalue"));
+        List(this, "AttributeList").ItemsSource = attributes;
 
-        ListBox skillList = this.FindControl<ListBox>("SkillList");
+        List(this, "QualityList").ItemsSource = QualityLines(character);
+
         List<string> skills = new List<string>();
         foreach (CharacterNode skill in character.Skills)
-            skills.Add(skill.Field("name") + "  " + skill.Field("base") + " / " + skill.Field("karma"));
+            skills.Add(SkillLine(skill));
+        List(this, "SkillList").ItemsSource = skills;
+
+        List<string> knowledge = new List<string>();
         foreach (CharacterNode skill in character.KnowledgeSkills)
-            skills.Add(skill.Field("name") + "  " + skill.Field("base") + " / " + skill.Field("karma"));
-        skillList.ItemsSource = skills;
+            knowledge.Add(SkillLine(skill));
+        foreach (CharacterNode skill in character.KnowsoftSkills)
+            knowledge.Add(SkillLine(skill));
+        List(this, "KnowledgeList").ItemsSource = knowledge;
 
-        ListBox qualityList = this.FindControl<ListBox>("QualityList");
-        List<string> qualities = new List<string>();
-        foreach (CharacterNode quality in character.Qualities)
+        List<string> groups = new List<string>();
+        foreach (CharacterNode group in character.SkillGroups)
+            groups.Add(group.Field("name") + "  " + group.Field("base") + " / " + group.Field("karma"));
+        List(this, "SkillGroupList").ItemsSource = groups;
+
+        List<string> martialArts = new List<string>();
+        foreach (CharacterNode art in character.MartialArts)
         {
-            int count = CountQualities(character.Qualities, quality);
-            if (quality.Field("qualitytype") == "Negative" && count != -1)
-            {
-                if (count > 0)
-                {
-                    qualities.Add(quality.Field("name") + "  " + quality.Field("extra") + " (" + count + ")");
-                }
-                else
-                {
-                    qualities.Add(quality.Field("name") + "  " + quality.Field("extra"));
-                }
-            }
+            martialArts.Add(art.Field("name"));
+            foreach (CharacterNode technique in art.Children("martialarttechniques", "martialarttechnique"))
+                martialArts.Add("    " + technique.Field("name"));
         }
-        foreach (CharacterNode quality in character.Qualities)
-        {
-            int count = CountQualities(character.Qualities, quality);
-            if (quality.Field("qualitytype") == "Positive" && count != -1)
-            {
-                if (count > 1)
-                {
-                    qualities.Add(quality.Field("name") + "  " + quality.Field("extra") + " (" + count + ")");
-                }
-                else
-                {
-                    qualities.Add(quality.Field("name") + "  " + quality.Field("extra"));
-                }
-            }
-        }
-        qualityList.ItemsSource = qualities;
+        List(this, "MartialArtList").ItemsSource = martialArts;
 
-        ListBox spellList = this.FindControl<ListBox>("SpellList");
-        List<string> spells = new List<string>();
-        foreach (CharacterNode spell in character.Spells)
-            spells.Add(spell.Field("name") + "  " + spell.Field("category") + "  " + spell.Field("type") + "  " + spell.Field("dv"));
-        spellList.ItemsSource = spells;
+        List(this, "SpellList").ItemsSource = Lines(character.Spells, "category", "type", "range", "damage", "dv");
+        List(this, "PowerList").ItemsSource = Lines(character.Powers, "extra", "rating");
+        List(this, "ComplexFormList").ItemsSource = Lines(character.ComplexForms, "target", "duration", "fv");
+        List(this, "CritterPowerList").ItemsSource = Lines(character.CritterPowers, "extra");
+        List(this, "MetamagicList").ItemsSource = Lines(character.Metamagics);
 
-        ListBox gearList = this.FindControl<ListBox>("GearList");
+        List<string> cyberwares = new List<string>();
+        foreach (CharacterNode cyberware in character.Cyberwares)
+            AddCyberware(cyberwares, cyberware, string.Empty);
+        List(this, "CyberwareList").ItemsSource = cyberwares;
+
         List<string> gears = new List<string>();
         foreach (CharacterNode gear in character.Gears)
-            gears.Add(gear.Field("name") + "  " + gear.Field("category") + "  " + gear.Field("qty") + "  " + gear.Field("rating"));
-        gearList.ItemsSource = gears;
+            AddGear(gears, gear, string.Empty);
+        List(this, "GearList").ItemsSource = gears;
+
+        List<string> armors = new List<string>();
+        foreach (CharacterNode armor in character.Armors)
+        {
+            armors.Add(Join(armor, "category", "armor"));
+            foreach (CharacterNode mod in armor.Children("armormods", "armormod"))
+                armors.Add("    " + mod.Field("name"));
+            foreach (CharacterNode gear in armor.Children("gears", "gear"))
+                AddGear(armors, gear, "    ");
+        }
+        List(this, "ArmorList").ItemsSource = armors;
+
+        List<string> weapons = new List<string>();
+        foreach (CharacterNode weapon in character.Weapons)
+            AddWeapon(weapons, weapon, string.Empty);
+        List(this, "WeaponList").ItemsSource = weapons;
+
+        List(this, "DrugList").ItemsSource = Lines(character.Drugs);
+        List(this, "LifestyleList").ItemsSource = Lines(character.Lifestyles, "cost");
+        List(this, "VehicleList").ItemsSource = Lines(character.Vehicles, "category");
+
+        List<string> contacts = new List<string>();
+        foreach (CharacterNode contact in character.Contacts)
+            contacts.Add(Join(contact, "role", "connection", "loyalty"));
+        List(this, "ContactList").ItemsSource = contacts;
     }
 
-
-    int CountQualities(IEnumerable<CharacterNode> qualities, CharacterNode quality)
+    private static ListBox List(Window window, string name)
     {
-        int counter = 0;
-        bool before = true;
-        foreach (CharacterNode qualityCheck in qualities)
+        return window.FindControl<ListBox>(name);
+    }
+
+    private static List<string> Lines(IEnumerable<CharacterNode> nodes, params string[] fields)
+    {
+        List<string> lines = new List<string>();
+        foreach (CharacterNode node in nodes)
+            lines.Add(Join(node, fields));
+        return lines;
+    }
+
+    private static string Join(CharacterNode node, params string[] fields)
+    {
+        StringBuilder line = new StringBuilder(node.Field("name"));
+        foreach (string field in fields)
         {
-            if (qualityCheck.Element == quality.Element)
+            string value = node.Field(field);
+            if (value.Length > 0)
             {
-                before = false;
-            }
-            if (!before && qualityCheck.Field("name") == quality.Field("name") && qualityCheck.Field("extra") == quality.Field("extra"))
-            {
-                counter++;
-            }
-            if (before && qualityCheck.Field("name") == quality.Field("name") && qualityCheck.Field("extra") == quality.Field("extra"))
-            {
-                return -1;
+                line.Append("  ");
+                line.Append(value);
             }
         }
+        return line.ToString();
+    }
+
+    private static string SkillLine(CharacterNode skill)
+    {
+        string line = skill.Field("name") + "  " + skill.Field("base") + " / " + skill.Field("karma");
+        StringBuilder specs = new StringBuilder();
+        foreach (CharacterNode spec in skill.Children("specs", "spec"))
+        {
+            if (specs.Length > 0)
+                specs.Append(", ");
+            specs.Append(spec.Field("name"));
+        }
+        if (specs.Length > 0)
+            line += "  (" + specs + ")";
+        return line;
+    }
+
+    private static List<string> QualityLines(CharacterFile character)
+    {
+        List<string> lines = new List<string>();
+        AddQualities(lines, character.Qualities, "Negative");
+        AddQualities(lines, character.Qualities, "Positive");
+        AddQualities(lines, character.Qualities, null);
+        return lines;
+    }
+
+    private static void AddQualities(List<string> lines, IEnumerable<CharacterNode> qualities, string type)
+    {
+        foreach (CharacterNode quality in qualities)
+        {
+            string qualityType = quality.Field("qualitytype");
+            if (type == null)
+            {
+                if (qualityType == "Negative" || qualityType == "Positive")
+                    continue;
+            }
+            else if (qualityType != type)
+            {
+                continue;
+            }
+            int later = LaterCopies(qualities, quality);
+            if (later < 0)
+                continue;
+            string line = Join(quality, "extra");
+            if (later > 0)
+                line += " (" + (later + 1) + ")";
+            lines.Add(line);
+        }
+    }
+
+    private static int LaterCopies(IEnumerable<CharacterNode> qualities, CharacterNode quality)
+    {
+        int counter = 0;
+        bool seen = false;
+        foreach (CharacterNode other in qualities)
+        {
+            if (other.Element == quality.Element)
+            {
+                seen = true;
+                continue;
+            }
+            if (other.Field("name") != quality.Field("name") || other.Field("extra") != quality.Field("extra"))
+                continue;
+            if (!seen)
+                return -1;
+            counter++;
+        }
         return counter;
+    }
+
+    private static void AddGear(List<string> lines, CharacterNode gear, string indent)
+    {
+        lines.Add(indent + Join(gear, "category", "qty", "rating"));
+        foreach (CharacterNode child in gear.Children("children", "gear"))
+            AddGear(lines, child, indent + "    ");
+    }
+
+    private static void AddWeapon(List<string> lines, CharacterNode weapon, string indent)
+    {
+        lines.Add(indent + Join(weapon, "category", "damage", "ap", "mode", "ammo"));
+        foreach (CharacterNode accessory in weapon.Children("accessories", "accessory"))
+            lines.Add(indent + "    " + accessory.Field("name"));
+        foreach (CharacterNode underbarrel in weapon.Children("underbarrel", "weapon"))
+            AddWeapon(lines, underbarrel, indent + "    ");
+    }
+
+    private static void AddCyberware(List<string> lines, CharacterNode cyberware, string indent)
+    {
+        lines.Add(indent + Join(cyberware, "grade", "rating", "ess"));
+        foreach (CharacterNode child in cyberware.Children("children", "cyberware"))
+            AddCyberware(lines, child, indent + "    ");
+        foreach (CharacterNode gear in cyberware.Children("gears", "gear"))
+            AddGear(lines, gear, indent + "    ");
     }
 }
