@@ -7,7 +7,10 @@ using Avalonia.Interactivity;
 using Avalonia.Threading;
 using NLog;
 using Avalonia.Markup.Xaml;
+using Avalonia.Platform.Storage;
+using System.Collections.Generic;
 namespace Chummer.AvaloniaForms;
+
 
 public partial class MainWindow : Window
 {
@@ -15,18 +18,6 @@ public partial class MainWindow : Window
     private int _intFormClosing;
     private static readonly Lazy<Logger> s_ObjLogger = new Lazy<Logger>(LogManager.GetCurrentClassLogger);
     private static Logger Log => s_ObjLogger.Value;
-    // Todo: add
-    // private ChummerUpdater _frmUpdate;
-    // private DiceRoller _frmDiceRoller;
-    // private ThreadSafeObservableCollection<CharacterShared> _lstOpenCharacterEditorForms
-    //    = new ThreadSafeObservableCollection<CharacterShared>();
-    // private ThreadSafeObservableCollection<CharacterSheetViewer> _lstOpenCharacterSheetViewers
-    //    = new ThreadSafeObservableCollection<CharacterSheetViewer>();
-    // private ThreadSafeObservableCollection<ExportCharacter> _lstOpenCharacterExportForms
-    //    = new ThreadSafeObservableCollection<ExportCharacter>();
-    // private ConcurrentStringHashSet _setCharactersToOpen;
-    // private Chummy _mascotChummy;
-    // private readonly DebuggableSemaphoreSlim _objFormOpeningSemaphore = new DebuggableSemaphoreSlim();
 
     private PrintMultipleCharacters _frmOpenPrintMultipleCharacters;
     private readonly DispatcherTimer _tmrCharactersToOpenCheck = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -95,5 +86,34 @@ public partial class MainWindow : Window
         title += " DEBUG BUILD";
 #endif
         return title;
+    }
+
+    private async void OpenFile(object sender, RoutedEventArgs e)
+    {
+        IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Open",
+            AllowMultiple = false,
+            FileTypeFilter = new[]
+            {
+                new FilePickerFileType("Chummer5")
+                {
+                    Patterns = new[] { "*.chum5", "*.chum5lz" }
+                },
+                new FilePickerFileType("All files")
+                {
+                    Patterns = new[] { "*.*" }
+                }
+            }
+        });
+
+        foreach (IStorageFile file in files)
+        {
+            string path = file.TryGetLocalPath();
+            if (string.IsNullOrEmpty(path))
+                path = file.Path.IsAbsoluteUri ? file.Path.LocalPath : file.Path.ToString();
+            file.Dispose();
+            // path is one file OpenFile would pass to Program.LoadCharacterAsync
+        }
     }
 }

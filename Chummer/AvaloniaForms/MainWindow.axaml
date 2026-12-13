@@ -6,9 +6,16 @@
   <DockPanel>
     <Menu DockPanel.Dock="Top">
       <MenuItem Header="_File">
-        <MenuItem Header="Print _Multiple" Click="MnuFilePrintMultiple_Click"/>
-        <Separator/>
-        <MenuItem Header="E_xit" Click="MnuExit_Click"/>
+            <MenuItem Header="New Character" InputGesture="Ctrl+N"/>
+            <MenuItem Header="New Critter"/>
+            <MenuItem Header="Open" InputGesture="Ctrl+O" Click="OpenFile"/>
+            <MenuItem Header="Open for Printing"/>
+            <MenuItem Header="Open for Export"/>
+            <Separator/>
+            <MenuItem Header="Print Multiple" Click="MnuFilePrintMultiple_Click"/>
+            <MenuItem Header="Clear Unpinned Items"/>
+            <Separator/>
+            <MenuItem Header="Exit" Click="MnuExit_Click"/>
       </MenuItem>
       <MenuItem Header="_Tools"/>
       <MenuItem Header="_Windows"/>
@@ -20,7 +27,7 @@
                 OverflowButtonVisibility="Collapsed">
       <CommandBar.PrimaryCommands>
         <CommandBarButton Label="New"/>
-        <CommandBarButton Label="Open"/>
+        <CommandBarButton Label="Open" Click="OpenFile"/>
         <CommandBarButton Label="Open for Printing"/>
         <CommandBarButton Label="Open for Export"/>
       </CommandBar.PrimaryCommands>
