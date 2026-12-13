@@ -1,12 +1,99 @@
+using System;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
 using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using NLog;
 using Avalonia.Markup.Xaml;
-
 namespace Chummer.AvaloniaForms;
 
 public partial class MainWindow : Window
 {
+    private bool _blnAbleToReceiveData;
+    private int _intFormClosing;
+    private static readonly Lazy<Logger> s_ObjLogger = new Lazy<Logger>(LogManager.GetCurrentClassLogger);
+    private static Logger Log => s_ObjLogger.Value;
+    // Todo: add
+    // private ChummerUpdater _frmUpdate;
+    // private DiceRoller _frmDiceRoller;
+    // private ThreadSafeObservableCollection<CharacterShared> _lstOpenCharacterEditorForms
+    //    = new ThreadSafeObservableCollection<CharacterShared>();
+    // private ThreadSafeObservableCollection<CharacterSheetViewer> _lstOpenCharacterSheetViewers
+    //    = new ThreadSafeObservableCollection<CharacterSheetViewer>();
+    // private ThreadSafeObservableCollection<ExportCharacter> _lstOpenCharacterExportForms
+    //    = new ThreadSafeObservableCollection<ExportCharacter>();
+    // private ConcurrentStringHashSet _setCharactersToOpen;
+    // private Chummy _mascotChummy;
+    // private readonly DebuggableSemaphoreSlim _objFormOpeningSemaphore = new DebuggableSemaphoreSlim();
+
+    private PrintMultipleCharacters _frmOpenPrintMultipleCharacters;
+    private readonly DispatcherTimer _tmrCharactersToOpenCheck = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+    private readonly DispatcherTimer _tmrPerformLayoutCheck = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+    private readonly string _strCurrentVersion;
+    private readonly CancellationTokenSource _objGenericCancellationTokenSource = new CancellationTokenSource();
+    private readonly CancellationToken _objGenericToken;
+
     public MainWindow()
     {
+        _objGenericToken = _objGenericCancellationTokenSource.Token;
+        _strCurrentVersion = GetType().Assembly.GetName().Version?.ToString(3) ?? string.Empty;
         AvaloniaXamlLoader.Load(this);
+        toolStrip = this.FindControl<CommandBar>("toolStrip");
+        Title = BuildMainTitle();
+    }
+
+    // public CommandBar MainToolStrip => toolStrip;
+    private CommandBar toolStrip;
+    public Task<string> GetMainTitleAsync(CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        _objGenericToken.ThrowIfCancellationRequested();
+        return Task.FromResult(BuildMainTitle());
+    }
+
+    public bool IsClosing => _intFormClosing > 0;
+
+    private void MnuFilePrintMultiple_Click(object sender, RoutedEventArgs e)
+    {
+        PrintMultipleCharacters frm = _frmOpenPrintMultipleCharacters;
+        if (frm == null || !frm.IsVisible)
+        {
+            frm = new PrintMultipleCharacters();
+            _frmOpenPrintMultipleCharacters = frm;
+            frm.Closed += OnPrintMultipleCharactersClosed;
+            frm.Show(this);
+            Log.Info("Opened Print Multiple Characters");
+        }
+        else
+            frm.Activate();
+    }
+
+    private void OnPrintMultipleCharactersClosed(object sender, EventArgs e)
+    {
+        if (ReferenceEquals(_frmOpenPrintMultipleCharacters, sender))
+            _frmOpenPrintMultipleCharacters = null;
+    }
+
+    private void MnuExit_Click(object sender, RoutedEventArgs e) => Close();
+
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        Interlocked.Increment(ref _intFormClosing);
+        _tmrCharactersToOpenCheck.Stop();
+        _tmrPerformLayoutCheck.Stop();
+        _objGenericCancellationTokenSource.Cancel();
+        base.OnClosing(e);
+    }
+
+    private string BuildMainTitle()
+    {
+        string product = GetType().Assembly.GetCustomAttribute<AssemblyProductAttribute>()?.Product ?? "Chummer5a";
+        string title = product + " - Version " + _strCurrentVersion;
+#if DEBUG
+        title += " DEBUG BUILD";
+#endif
+        return title;
     }
 }

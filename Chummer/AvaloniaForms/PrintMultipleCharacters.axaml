@@ -1,0 +1,22 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Chummer.AvaloniaForms.PrintMultipleCharacters"
+        Title="Select Characters to Print"
+        WindowStartupLocation="CenterOwner"
+        CanResize="False"
+        CanMinimize="False"
+        CanMaximize="False"
+        ShowInTaskbar="False"
+        SizeToContent="WidthAndHeight">
+  <Grid Margin="9" ColumnDefinitions="*,Auto" RowDefinitions="*,Auto">
+    <ListBox x:Name="LstCharacters" Grid.Row="0" Grid.Column="0" MinWidth="328" MinHeight="228"/>
+    <StackPanel Grid.Row="0" Grid.Column="1" Spacing="4" Margin="6,0,0,0">
+      <Button Content="Add Character" MinWidth="80" Click="CmdSelectCharacter_Click"/>
+      <Button Content="Remove Character" MinWidth="80" Click="CmdDelete_Click"/>
+      <Button x:Name="CmdPrint" Content="Print Characters" MinWidth="80" Click="CmdPrint_Click"/>
+    </StackPanel>
+    <ProgressBar x:Name="PrgProgress"
+                 Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2"
+                 Minimum="0" Maximum="100" Height="23" Margin="0,6,0,0"/>
+  </Grid>
+</Window>

@@ -3,7 +3,28 @@
         x:Class="Chummer.AvaloniaForms.MainWindow"
         Title="Chummer5"
         Width="900" Height="600">
-  <TextBlock Text="Chummer (Avalonia)"
-             HorizontalAlignment="Center"
-             VerticalAlignment="Center" />
+  <DockPanel>
+    <Menu DockPanel.Dock="Top">
+      <MenuItem Header="_File">
+        <MenuItem Header="Print _Multiple" Click="MnuFilePrintMultiple_Click"/>
+        <Separator/>
+        <MenuItem Header="E_xit" Click="MnuExit_Click"/>
+      </MenuItem>
+      <MenuItem Header="_Tools"/>
+      <MenuItem Header="_Windows"/>
+      <MenuItem Header="_Help"/>
+    </Menu>
+    <CommandBar x:Name="toolStrip"
+                DockPanel.Dock="Top"
+                DefaultLabelPosition="Right"
+                OverflowButtonVisibility="Collapsed">
+      <CommandBar.PrimaryCommands>
+        <CommandBarButton Label="New"/>
+        <CommandBarButton Label="Open"/>
+        <CommandBarButton Label="Open for Printing"/>
+        <CommandBarButton Label="Open for Export"/>
+      </CommandBar.PrimaryCommands>
+    </CommandBar>
+    <Border/>
+  </DockPanel>
 </Window>
