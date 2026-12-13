@@ -2,7 +2,13 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="Chummer.AvaloniaForms.CharacterWindow"
         Width="1000" Height="700"
+        FontSize="12"
         WindowStartupLocation="CenterOwner">
+  <Window.Styles>
+    <Style Selector="TabItem">
+      <Setter Property="FontSize" Value="10"/>
+    </Style>
+  </Window.Styles>
   <DockPanel Margin="12">
     <TextBlock x:Name="Description" DockPanel.Dock="Top" TextWrapping="Wrap" Margin="0,0,0,12"/>
     <TextBlock x:Name="Footer" DockPanel.Dock="Bottom" TextWrapping="Wrap" Margin="0,12,0,0"/>
