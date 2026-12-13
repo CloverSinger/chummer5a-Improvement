@@ -25768,6 +25768,11 @@
     <Compile Include="AvaloniaForms/CharacterWindow.axaml.cs" />
   </ItemGroup>
   <ItemGroup>
+    <Content Include="data\skills.xml">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.2.1" />
     <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.1" />

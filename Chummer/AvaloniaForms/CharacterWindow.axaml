@@ -9,7 +9,7 @@
     <TabControl>
       <TabItem Header="Common">
         <DockPanel>
-            <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+            <StackPanel x:Name="ConditionTracks" DockPanel.Dock="Top" Margin="0,0,0,12">
                 <TextBlock Text="Physical" FontWeight="Bold"/>
                 <WrapPanel x:Name="PhysicalCM"/>
                 <TextBlock x:Name="PhysicalCMLabel" Margin="0,4,0,8"/>

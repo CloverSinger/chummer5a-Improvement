@@ -104,6 +104,8 @@ public sealed class CharacterFile
     public string Karma => Field("karma");
     public string TotalAttributes => Field("totalattributes");
     public string TotalSpecial => Field("totalspecial");
+    public string SkillPointsMaximum => ChildField("newskills", "skillptsmax");
+    public string SkillGroupPointsMaximum => ChildField("newskills", "skillgrpsmax");
     public string Nuyen => Field("nuyen");
     public string StreetCred => Field("streetcred");
     public string Notoriety => Field("notoriety");
