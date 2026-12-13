@@ -1,4 +1,5 @@
 using System;
+using System.Text;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -120,7 +121,15 @@ public partial class MainWindow : Window
             progress.Reset(1);
             progress.Step(Path.GetFileName(path));
             // todo: load xml for comrpessed files
-            string xml = await File.ReadAllTextAsync(path);
+            string xml;
+            if (path.EndsWith(".chum5lz")) 
+            {
+                xml = await LZMARead(path);
+            }
+            else
+            {
+                xml = await File.ReadAllTextAsync(path);
+            }
             progress.Close();
 #if DEBUG
             Window viewer = new Window
@@ -137,6 +146,24 @@ public partial class MainWindow : Window
             };
             viewer.Show(this);
 #endif
+        }
+    }
+    async Task<string> LZMARead(string path) 
+    {
+        using (FileStream input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (MemoryStream output = new MemoryStream())
+        {
+            byte[] properties = new byte[5];
+            byte[] sizeBytes = new byte[8];
+            if (await input.ReadAsync(properties, 0, 5) != 5
+                || await input.ReadAsync(sizeBytes, 0, 8) != 8)
+                throw new InvalidDataException(path);
+            long uncompressedSize = BitConverter.ToInt64(sizeBytes, 0);
+            long compressedSize = input.Length - input.Position;
+            SharpCompress.Compressors.LZMA.Decoder decoder = new SharpCompress.Compressors.LZMA.Decoder();
+            decoder.SetDecoderProperties(properties);
+            decoder.Code(input, output, compressedSize, uncompressedSize, null);
+            return Encoding.UTF8.GetString(output.ToArray());
         }
     }
 }
