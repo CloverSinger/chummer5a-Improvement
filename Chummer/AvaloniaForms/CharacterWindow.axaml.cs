@@ -51,8 +51,12 @@ public partial class CharacterWindow : Window
         int specialRemaining = specialPool - SumBase(character, true);
         int skillPool = Count(character.SkillPointsMaximum);
         int skillGroupPool = Count(character.SkillGroupPointsMaximum);
-        int skillRemaining = skillPool - SkillPointsSpent(character);
+        int knowledgeRanks = KnowledgeRanks(character);
+        int knowledgePool = KnowledgePool(character);
+        int knowledgeOverflow = Math.Max(0, knowledgeRanks - knowledgePool);
+        int skillRemaining = skillPool - SkillPointsSpent(character) - knowledgeOverflow;
         int skillGroupRemaining = skillGroupPool - SumNodeBase(character.SkillGroups);
+        int knowledgeRemaining = Math.Max(0, knowledgePool - knowledgeRanks);
         void RefreshFooter()
         {
             footer.Text =
@@ -61,8 +65,21 @@ public partial class CharacterWindow : Window
                 "    Special " + specialRemaining + " of " + specialPool + "\n" +
                 (character.Created ? string.Empty :
                     "Skills " + skillRemaining + " of " + skillPool +
-                    "    Skill Groups " + skillGroupRemaining + " of " + skillGroupPool + "\n") +
+                    "    Skill Groups " + skillGroupRemaining + " of " + skillGroupPool +
+                    "    Knowledge " + knowledgeRemaining + " of " + knowledgePool + "\n") +
                 footerTail;
+        }
+        void ApplyKnowledge(int rankDelta, bool poolChanged)
+        {
+            if (rankDelta != 0)
+                knowledgeRanks += rankDelta;
+            if (poolChanged)
+                knowledgePool = KnowledgePool(character);
+            int overflow = Math.Max(0, knowledgeRanks - knowledgePool);
+            skillRemaining -= overflow - knowledgeOverflow;
+            knowledgeOverflow = overflow;
+            knowledgeRemaining = Math.Max(0, knowledgePool - knowledgeRanks);
+            RefreshFooter();
         }
         RefreshFooter();
         void SpendKarma(int delta)
@@ -113,7 +130,7 @@ public partial class CharacterWindow : Window
         if (character.Created)
             List(this, "AttributeList").ItemsSource = AttributeLines(character);
         else
-            ShowAttributeEditor(character, SpendKarma, SpendAttributePoints);
+            ShowAttributeEditor(character, SpendKarma, SpendAttributePoints, () => ApplyKnowledge(0, true));
 
         List(this, "QualityList").ItemsSource = QualityLines(character);
 
@@ -159,8 +176,11 @@ public partial class CharacterWindow : Window
             }
             ShowSkillEditor("SkillList", "SkillEditor", "SkillRows", character.Skills, "skillcategory", skillCategories, 2, 2, SpendKarma, SpendSkillPoints, groupRanks);
             List<CharacterNode> knowledgeSkills = new List<CharacterNode>(character.KnowledgeSkills);
+            HashSet<XElement> knowledgeElements = new HashSet<XElement>();
+            foreach (CharacterNode skill in knowledgeSkills)
+                knowledgeElements.Add(skill.Element);
             knowledgeSkills.AddRange(character.KnowsoftSkills);
-            ShowSkillEditor("KnowledgeList", "KnowledgeEditor", "KnowledgeRows", knowledgeSkills, "skillcategory", knowledgeCategories, 1, 1, SpendKarma);
+            ShowSkillEditor("KnowledgeList", "KnowledgeEditor", "KnowledgeRows", knowledgeSkills, "skillcategory", knowledgeCategories, 1, 1, SpendKarma, delta => ApplyKnowledge(delta, false), null, knowledgeElements);
             ShowPointList("SkillGroupList", "SkillGroupEditor", "SkillGroupRows", Ordered(character.SkillGroups, "name", groupOrder), 6, (spentBase, spentKarma) => SkillKarmaCost(spentBase, spentBase + spentKarma, 5, 5), SpendKarma, SpendSkillGroupPoints, groupRanks);
         }
 
@@ -325,7 +345,7 @@ public partial class CharacterWindow : Window
         return Ordered(character.Attributes, "name", new[] { "BOD", "AGI", "REA", "STR", "WIL", "LOG", "INT", "CHA" });
     }
 
-    private void ShowAttributeEditor(CharacterFile character, Action<int> spendKarma, Action<bool, int> spendAttributePoints)
+    private void ShowAttributeEditor(CharacterFile character, Action<int> spendKarma, Action<bool, int> spendAttributePoints, Action refreshKnowledge)
     {
         this.FindControl<ListBox>("AttributeList").IsVisible = false;
         this.FindControl<ScrollViewer>("AttributeEditor").IsVisible = true;
@@ -347,11 +367,13 @@ public partial class CharacterWindow : Window
                 true,
                 (spentBase, spentKarma) => AttributeKarmaCost(min + spentBase, spentKarma),
                 spendKarma,
-                delta => spendAttributePoints(special, delta)));
+                delta => spendAttributePoints(special, delta),
+                null,
+                abbrev == "INT" || abbrev == "LOG" ? refreshKnowledge : null));
         }
     }
 
-    private void ShowSkillEditor(string listName, string editorName, string rowsName, IEnumerable<CharacterNode> skills, string categoryField, string[] order, int improve, int newly, Action<int> spendKarma, Action<int> spendBase = null, Dictionary<string, GroupRanks> groups = null)
+    private void ShowSkillEditor(string listName, string editorName, string rowsName, IEnumerable<CharacterNode> skills, string categoryField, string[] order, int improve, int newly, Action<int> spendKarma, Action<int> spendBase = null, Dictionary<string, GroupRanks> groups = null, HashSet<XElement> spendOn = null)
     {
         this.FindControl<ListBox>(listName).IsVisible = false;
         this.FindControl<ScrollViewer>(editorName).IsVisible = true;
@@ -359,15 +381,15 @@ public partial class CharacterWindow : Window
         rows.Children.Add(PointHeader());
         List<CharacterNode> remaining = new List<CharacterNode>(skills);
         foreach (string category in order)
-            AddPointCategory(rows, remaining, categoryField, category, category, improve, newly, spendKarma, spendBase, groups);
+            AddPointCategory(rows, remaining, categoryField, category, category, improve, newly, spendKarma, spendBase, groups, spendOn);
         while (remaining.Count > 0)
         {
             string category = remaining[0].Field(categoryField);
-            AddPointCategory(rows, remaining, categoryField, category, category.Length == 0 ? "Other" : category, improve, newly, spendKarma, spendBase, groups);
+            AddPointCategory(rows, remaining, categoryField, category, category.Length == 0 ? "Other" : category, improve, newly, spendKarma, spendBase, groups, spendOn);
         }
     }
 
-    private static void AddPointCategory(StackPanel rows, List<CharacterNode> remaining, string categoryField, string category, string header, int improve, int newly, Action<int> spendKarma, Action<int> spendBase, Dictionary<string, GroupRanks> groups)
+    private static void AddPointCategory(StackPanel rows, List<CharacterNode> remaining, string categoryField, string category, string header, int improve, int newly, Action<int> spendKarma, Action<int> spendBase, Dictionary<string, GroupRanks> groups, HashSet<XElement> spendOn)
     {
         List<CharacterNode> match = new List<CharacterNode>();
         for (int i = 0; i < remaining.Count; i++)
@@ -386,7 +408,10 @@ public partial class CharacterWindow : Window
             GroupRanks group = null;
             if (groups != null && groups.TryGetValue(SkillGroupName(skill), out GroupRanks found))
                 group = found;
-            rows.Children.Add(PointRow(SkillLabel(skill), string.Empty, skill, 6, false, (spentBase, spentKarma) => SkillKarmaCost(spentBase, spentBase + spentKarma, improve, newly), spendKarma, spendBase, group));
+            Action<int> spend = spendBase;
+            if (spendOn != null && !spendOn.Contains(skill.Element))
+                spend = null;
+            rows.Children.Add(PointRow(SkillLabel(skill), string.Empty, skill, 6, false, (spentBase, spentKarma) => SkillKarmaCost(spentBase, spentBase + spentKarma, improve, newly), spendKarma, spend, group));
         }
     }
 
@@ -456,6 +481,41 @@ public partial class CharacterWindow : Window
             default:
                 return false;
         }
+    }
+
+    private static int Unaugmented(CharacterNode attribute)
+    {
+        int minimum = Count(attribute.Field("metatypemin"));
+        int maximum = Count(attribute.Field("metatypemax"));
+        int value = minimum + Count(attribute.Field("base")) + Count(attribute.Field("karma"));
+        if (value < minimum)
+            value = minimum;
+        if (maximum > 0 && value > maximum)
+            value = maximum;
+        return value;
+    }
+
+    private static int KnowledgePool(CharacterFile character)
+    {
+        int intuition = 0;
+        int logic = 0;
+        foreach (CharacterNode attribute in character.Attributes)
+        {
+            string name = attribute.Field("name");
+            if (name == "INT")
+                intuition = Unaugmented(attribute);
+            else if (name == "LOG")
+                logic = Unaugmented(attribute);
+        }
+        return (intuition + logic) * 2;
+    }
+
+    private static int KnowledgeRanks(CharacterFile character)
+    {
+        int sum = 0;
+        foreach (CharacterNode skill in character.KnowledgeSkills)
+            sum += Count(skill.Field("base"));
+        return sum;
     }
 
     private static int SkillPointsSpent(CharacterFile character)
