@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Text;
 using Avalonia.Controls;
@@ -35,7 +36,7 @@ public partial class CharacterWindow : Window
             "    Primary Arm " + character.PrimaryArm +
             (character.GroupName.Length == 0 ? string.Empty : "    Group " + character.GroupName) +
             (character.Tradition == null ? string.Empty : "    Tradition " + character.Tradition.Field("name") + " " + character.Tradition.Field("drain")) + "\n" +
-            "Walk " + character.Walk + "    Run " + character.Run + "    Sprint " + character.Sprint + "\n" +
+            "Walk " + character.Walk + "    Run " + character.Run + "    Sprint " + character.Sprint + "    Initiative Dice " + character.InitiativeDice + "\n" +
             "Physical " + character.PhysicalCMFilled + "/" + character.PhysicalCM + "    Stun " + character.StunCMFilled + "/" + character.StunCM + "\n" +
             Roles(character) + "\n" +
             Priorities(character);
@@ -60,19 +61,29 @@ public partial class CharacterWindow : Window
         List(this, "QualityList").ItemsSource = QualityLines(character);
 
         List<string> skills = new List<string>();
-        foreach (CharacterNode skill in character.Skills)
-            skills.Add(SkillLine(skill));
+        AddGrouped(skills, character.Skills, "skillcategory", new[]
+        {
+            "Combat Active", "Physical Active", "Social Active", "Magical Active",
+            "Pseudo-Magical Active", "Resonance Active", "Technical Active", "Vehicle Active"
+        }, (lines, skill, indent) => lines.Add(indent + SkillLine(skill)));
         List(this, "SkillList").ItemsSource = skills;
 
+        List<CharacterNode> knowledgeSkills = new List<CharacterNode>(character.KnowledgeSkills);
+        knowledgeSkills.AddRange(character.KnowsoftSkills);
         List<string> knowledge = new List<string>();
-        foreach (CharacterNode skill in character.KnowledgeSkills)
-            knowledge.Add(SkillLine(skill));
-        foreach (CharacterNode skill in character.KnowsoftSkills)
-            knowledge.Add(SkillLine(skill));
+        AddGrouped(knowledge, knowledgeSkills, "skillcategory", new[]
+        {
+            "Academic", "Interest", "Language", "Professional", "Street"
+        }, (lines, skill, indent) => lines.Add(indent + SkillLine(skill)));
         List(this, "KnowledgeList").ItemsSource = knowledge;
 
         List<string> groups = new List<string>();
-        foreach (CharacterNode group in character.SkillGroups)
+        foreach (CharacterNode group in Ordered(character.SkillGroups, "name", new[]
+        {
+            "Acting", "Athletics", "Biotech", "Close Combat", "Conjuring", "Cracking",
+            "Electronics", "Enchanting", "Firearms", "Influence", "Engineering",
+            "Outdoors", "Sorcery", "Stealth", "Tasking"
+        }))
             groups.Add(group.Field("name") + "  " + group.Field("base") + " / " + group.Field("karma"));
         List(this, "SkillGroupList").ItemsSource = groups;
 
@@ -85,7 +96,12 @@ public partial class CharacterWindow : Window
         }
         List(this, "MartialArtList").ItemsSource = martialArts;
 
-        List(this, "SpellList").ItemsSource = Lines(character.Spells, "category", "type", "range", "damage", "dv");
+        List<string> spells = new List<string>();
+        AddGrouped(spells, character.Spells, "category", new[]
+        {
+            "Combat", "Detection", "Health", "Illusion", "Manipulation", "Enchantments", "Rituals"
+        }, (lines, spell, indent) => lines.Add(indent + Join(spell, "type", "range", "damage", "duration", "dv")));
+        List(this, "SpellList").ItemsSource = spells;
         StringBuilder mentors = new StringBuilder();
         foreach (CharacterNode mentor in character.MentorSpirits)
         {
@@ -95,6 +111,19 @@ public partial class CharacterWindow : Window
         }
         this.FindControl<TextBlock>("MentorLine").Text = mentors.Length == 0 ? string.Empty : "Mentor Spirit  " + mentors;
         List(this, "SpiritList").ItemsSource = Lines(character.Spirits, "type", "force", "services", "bound");
+        List<string> foci = new List<string>();
+        foreach (CharacterNode focus in character.Foci)
+        {
+            string name = character.NameOf(focus.Field("gearid"));
+            foci.Add(name.Length == 0 ? "Focus" : name);
+        }
+        foreach (CharacterNode stack in character.StackedFoci)
+        {
+            foci.Add("Stacked");
+            foreach (CharacterNode gear in stack.Children("gears", "gear"))
+                AddGear(foci, gear, "    ");
+        }
+        List(this, "FocusList").ItemsSource = foci;
         List(this, "PowerList").ItemsSource = Lines(character.Powers, "extra", "rating");
         List(this, "ComplexFormList").ItemsSource = Lines(character.ComplexForms, "target", "duration", "fv");
         List(this, "CritterPowerList").ItemsSource = Lines(character.CritterPowers, "extra");
@@ -112,44 +141,31 @@ public partial class CharacterWindow : Window
         List(this, "AIProgramList").ItemsSource = Lines(character.AIPrograms, "extra", "requiresprogram");
 
         List<string> cyberwares = new List<string>();
-        foreach (CharacterNode cyberware in character.Cyberwares)
-            AddCyberware(cyberwares, cyberware, string.Empty);
+        AddGrouped(cyberwares, character.Cyberwares, "category", new[]
+        {
+            "Headware", "Eyeware", "Earware", "Bodyware", "Cosmetic Enhancement",
+            "Cyberlimb", "Cyberlimb Accessory", "Cyberlimb Enhancement",
+            "Cyber Implant Weapon", "Cyber Implant Weapon Accessory",
+            "Basic", "Cultured", "Biosculpting", "Cosmetic Bioware"
+        }, AddCyberware);
         List(this, "CyberwareList").ItemsSource = cyberwares;
 
         List<string> gears = new List<string>();
-        foreach (CharacterNode gear in character.Gears)
-            AddGear(gears, gear, string.Empty);
+        AddLocated(gears, character.GearLocations, character.Gears, AddGear);
         List(this, "GearList").ItemsSource = gears;
 
         List<string> armors = new List<string>();
-        foreach (CharacterNode armor in character.Armors)
-        {
-            armors.Add(Join(armor, "category", "armor"));
-            foreach (CharacterNode mod in armor.Children("armormods", "armormod"))
-                armors.Add("    " + mod.Field("name"));
-            foreach (CharacterNode gear in armor.Children("gears", "gear"))
-                AddGear(armors, gear, "    ");
-        }
+        AddLocated(armors, character.ArmorLocations, character.Armors, AddArmor);
         List(this, "ArmorList").ItemsSource = armors;
 
         List<string> weapons = new List<string>();
-        foreach (CharacterNode weapon in character.Weapons)
-            AddWeapon(weapons, weapon, string.Empty);
+        AddLocated(weapons, character.WeaponLocations, character.Weapons, AddWeapon);
         List(this, "WeaponList").ItemsSource = weapons;
 
         List(this, "DrugList").ItemsSource = Lines(character.Drugs);
         List(this, "LifestyleList").ItemsSource = Lines(character.Lifestyles, "cost");
         List<string> vehicles = new List<string>();
-        foreach (CharacterNode vehicle in character.Vehicles)
-        {
-            vehicles.Add(Join(vehicle, "category"));
-            foreach (CharacterNode mod in vehicle.Children("mods", "mod"))
-                vehicles.Add("    " + mod.Field("name"));
-            foreach (CharacterNode gear in vehicle.Children("gears", "gear"))
-                AddGear(vehicles, gear, "    ");
-            foreach (CharacterNode weapon in vehicle.Children("weapons", "weapon"))
-                AddWeapon(vehicles, weapon, "    ");
-        }
+        AddLocated(vehicles, character.VehicleLocations, character.Vehicles, AddVehicle);
         List(this, "VehicleList").ItemsSource = vehicles;
 
         List<string> contacts = new List<string>();
@@ -186,7 +202,97 @@ public partial class CharacterWindow : Window
 
     private static string AttributeLine(CharacterNode attribute)
     {
-        return attribute.Field("name") + "  " + attribute.Field("metatypemin") + "/" + attribute.Field("metatypemax") + "  " + attribute.Field("base") + "  " + attribute.Field("totalvalue");
+        return AttributeName(attribute.Field("name")) + "  " + attribute.Field("metatypemin") + "/" + attribute.Field("metatypemax") + "  " + attribute.Field("base") + "  " + attribute.Field("totalvalue");
+    }
+
+    private static string AttributeName(string abbrev)
+    {
+        switch (abbrev)
+        {
+            case "BOD": return "Body";
+            case "AGI": return "Agility";
+            case "REA": return "Reaction";
+            case "STR": return "Strength";
+            case "WIL": return "Willpower";
+            case "LOG": return "Logic";
+            case "INT": return "Intuition";
+            case "CHA": return "Charisma";
+            case "EDG": return "Edge";
+            case "MAG": return "Magic";
+            case "MAGAdept": return "Magic (Adept)";
+            case "RES": return "Resonance";
+            case "DEP": return "Depth";
+            case "ESS": return "Essence";
+            default: return abbrev;
+        }
+    }
+
+    private static List<CharacterNode> Ordered(IEnumerable<CharacterNode> items, string field, string[] order)
+    {
+        List<CharacterNode> remaining = new List<CharacterNode>(items);
+        List<CharacterNode> ordered = new List<CharacterNode>();
+        foreach (string name in order)
+        {
+            for (int i = 0; i < remaining.Count; i++)
+            {
+                if (remaining[i].Field(field) != name)
+                    continue;
+                ordered.Add(remaining[i]);
+                remaining.RemoveAt(i);
+                break;
+            }
+        }
+        ordered.AddRange(remaining);
+        return ordered;
+    }
+
+    private static void AddGrouped(List<string> lines, IEnumerable<CharacterNode> items, string categoryField, string[] order, Action<List<string>, CharacterNode, string> add)
+    {
+        List<CharacterNode> remaining = new List<CharacterNode>(items);
+        foreach (string category in order)
+            Take(lines, remaining, categoryField, category, category, add);
+        while (remaining.Count > 0)
+        {
+            string category = remaining[0].Field(categoryField);
+            Take(lines, remaining, categoryField, category, category.Length == 0 ? "Other" : category, add);
+        }
+    }
+
+    private static void AddLocated(List<string> lines, IEnumerable<CharacterNode> locations, IEnumerable<CharacterNode> items, Action<List<string>, CharacterNode, string> add)
+    {
+        List<CharacterNode> remaining = new List<CharacterNode>(items);
+        Take(lines, remaining, "location", string.Empty, string.Empty, add);
+        List<CharacterNode> ordered = new List<CharacterNode>(locations);
+        ordered.Sort((a, b) =>
+        {
+            int.TryParse(a.Field("sortorder"), out int left);
+            int.TryParse(b.Field("sortorder"), out int right);
+            return left.CompareTo(right);
+        });
+        foreach (CharacterNode location in ordered)
+            Take(lines, remaining, "location", location.Field("guid"), location.Field("name"), add);
+        while (remaining.Count > 0)
+            Take(lines, remaining, "location", remaining[0].Field("location"), "Other", add);
+    }
+
+    private static void Take(List<string> lines, List<CharacterNode> remaining, string field, string value, string header, Action<List<string>, CharacterNode, string> add)
+    {
+        List<CharacterNode> match = new List<CharacterNode>();
+        for (int i = 0; i < remaining.Count; i++)
+        {
+            if (remaining[i].Field(field) != value)
+                continue;
+            match.Add(remaining[i]);
+            remaining.RemoveAt(i);
+            i--;
+        }
+        if (match.Count == 0)
+            return;
+        if (header.Length > 0)
+            lines.Add(header);
+        string indent = header.Length == 0 ? string.Empty : "    ";
+        foreach (CharacterNode item in match)
+            add(lines, item, indent);
     }
 
     private static string Roles(CharacterFile character)
@@ -354,6 +460,26 @@ public partial class CharacterWindow : Window
             lines.Add(indent + "    " + accessory.Field("name"));
         foreach (CharacterNode underbarrel in weapon.Children("underbarrel", "weapon"))
             AddWeapon(lines, underbarrel, indent + "    ");
+    }
+
+    private static void AddArmor(List<string> lines, CharacterNode armor, string indent)
+    {
+        lines.Add(indent + Join(armor, "category", "armor"));
+        foreach (CharacterNode mod in armor.Children("armormods", "armormod"))
+            lines.Add(indent + "    " + mod.Field("name"));
+        foreach (CharacterNode gear in armor.Children("gears", "gear"))
+            AddGear(lines, gear, indent + "    ");
+    }
+
+    private static void AddVehicle(List<string> lines, CharacterNode vehicle, string indent)
+    {
+        lines.Add(indent + Join(vehicle, "category"));
+        foreach (CharacterNode mod in vehicle.Children("mods", "mod"))
+            lines.Add(indent + "    " + mod.Field("name"));
+        foreach (CharacterNode gear in vehicle.Children("gears", "gear"))
+            AddGear(lines, gear, indent + "    ");
+        foreach (CharacterNode weapon in vehicle.Children("weapons", "weapon"))
+            AddWeapon(lines, weapon, indent + "    ");
     }
 
     private static void AddCyberware(List<string> lines, CharacterNode cyberware, string indent)

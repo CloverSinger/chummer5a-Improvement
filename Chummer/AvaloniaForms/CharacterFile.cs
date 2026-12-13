@@ -60,6 +60,7 @@ public sealed class CharacterFile
     public string Walk => Field("walk");
     public string Run => Field("run");
     public string Sprint => Field("sprint");
+    public string InitiativeDice => Field("initiativedice");
     public string BuildMethod => Field("buildmethod");
     public string PriorityMetatype => Field("prioritymetatype");
     public string PriorityAttributes => Field("priorityattributes");
@@ -139,6 +140,12 @@ public sealed class CharacterFile
     public IEnumerable<CharacterNode> Expenses => Children("expenses", "expense");
     public IEnumerable<CharacterNode> Calendar => Children("calendar", "week");
     public IEnumerable<CharacterNode> Sustained => Children("sustainedobjects", "sustainedobject");
+    public IEnumerable<CharacterNode> Foci => Children("foci", "focus");
+    public IEnumerable<CharacterNode> StackedFoci => Children("stackedfoci", "stackedfocus");
+    public IEnumerable<CharacterNode> GearLocations => Children("gearlocations", "location");
+    public IEnumerable<CharacterNode> ArmorLocations => Children("armorlocations", "location");
+    public IEnumerable<CharacterNode> WeaponLocations => Children("weaponlocations", "location");
+    public IEnumerable<CharacterNode> VehicleLocations => Children("vehiclelocations", "location");
 
     public IEnumerable<string> PrioritySkillChoices
     {

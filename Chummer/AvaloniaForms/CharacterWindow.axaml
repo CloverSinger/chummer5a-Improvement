@@ -45,6 +45,9 @@
             <TabItem Header="Spirits">
               <ListBox x:Name="SpiritList"/>
             </TabItem>
+            <TabItem Header="Foci">
+              <ListBox x:Name="FocusList"/>
+            </TabItem>
           </TabControl>
         </DockPanel>
       </TabItem>
