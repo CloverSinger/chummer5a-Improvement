@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Text;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Layout;
 using Avalonia.Markup.Xaml;
 using Avalonia.Media;
 
@@ -31,8 +32,7 @@ public partial class CharacterWindow : Window
             "Player " + character.PlayerName;
 
         TextBlock footer = this.FindControl<TextBlock>("Footer");
-        footer.Text =
-            "Karma " + character.Karma + "    Nuyen " + character.Nuyen + "\n" +
+        string footerTail =
             "Street Cred " + character.StreetCred + "    Notoriety " + character.Notoriety + "    Public Awareness " + character.PublicAwareness + "\n" +
             "Essence " + character.TotalEssence + "    Initiate " + character.InitiateGrade + "    Submersion " + character.SubmersionGrade +
             "    Primary Arm " + character.PrimaryArm +
@@ -42,6 +42,34 @@ public partial class CharacterWindow : Window
             "Physical " + character.PhysicalCMFilled + "/" + character.PhysicalCM + "    Stun " + character.StunCMFilled + "/" + character.StunCM + "\n" +
             Roles(character) + "\n" +
             Priorities(character);
+        int karmaRemaining = Count(character.Karma);
+        int attributePool = Count(character.TotalAttributes);
+        int specialPool = Count(character.TotalSpecial);
+        int attributeRemaining = attributePool - SumBase(character, false);
+        int specialRemaining = specialPool - SumBase(character, true);
+        void RefreshFooter()
+        {
+            footer.Text =
+                "Karma " + karmaRemaining + "    Nuyen " + character.Nuyen + "\n" +
+                "Attributes " + attributeRemaining + " of " + attributePool +
+                "    Special " + specialRemaining + " of " + specialPool + "\n" +
+                footerTail;
+        }
+        RefreshFooter();
+        void SpendKarma(int delta)
+        {
+            karmaRemaining -= delta;
+            character.SetField("karma", karmaRemaining.ToString());
+            RefreshFooter();
+        }
+        void SpendAttributePoints(bool special, int delta)
+        {
+            if (special)
+                specialRemaining -= delta;
+            else
+                attributeRemaining -= delta;
+            RefreshFooter();
+        }
 
         FillMonitor(
             this.FindControl<WrapPanel>("PhysicalCM"),
@@ -58,51 +86,50 @@ public partial class CharacterWindow : Window
             Count(character.StunCMFilled),
             filled => character.SetField("stuncmfilled", filled.ToString()));
 
-        List<CharacterNode> attributes = new List<CharacterNode>(character.Attributes);
-        List<string> attributeLines = new List<string>();
-        foreach (string name in new[] { "BOD", "AGI", "REA", "STR", "WIL", "LOG", "INT", "CHA" })
-        {
-            for (int i = 0; i < attributes.Count; i++)
-            {
-                if (attributes[i].Field("name") != name)
-                    continue;
-                attributeLines.Add(AttributeLine(attributes[i]));
-                attributes.RemoveAt(i);
-                break;
-            }
-        }
-        foreach (CharacterNode attribute in attributes)
-            attributeLines.Add(AttributeLine(attribute));
-        List(this, "AttributeList").ItemsSource = attributeLines;
+        if (character.Created)
+            List(this, "AttributeList").ItemsSource = AttributeLines(character);
+        else
+            ShowAttributeEditor(character, SpendKarma, SpendAttributePoints);
 
         List(this, "QualityList").ItemsSource = QualityLines(character);
 
-        List<string> skills = new List<string>();
-        AddGrouped(skills, character.Skills, "skillcategory", new[]
+        string[] skillCategories =
         {
             "Combat Active", "Physical Active", "Social Active", "Magical Active",
             "Pseudo-Magical Active", "Resonance Active", "Technical Active", "Vehicle Active"
-        }, (lines, skill, indent) => lines.Add(indent + SkillLine(skill)));
-        List(this, "SkillList").ItemsSource = skills;
-
-        List<CharacterNode> knowledgeSkills = new List<CharacterNode>(character.KnowledgeSkills);
-        knowledgeSkills.AddRange(character.KnowsoftSkills);
-        List<string> knowledge = new List<string>();
-        AddGrouped(knowledge, knowledgeSkills, "skillcategory", new[]
-        {
-            "Academic", "Interest", "Language", "Professional", "Street"
-        }, (lines, skill, indent) => lines.Add(indent + SkillLine(skill)));
-        List(this, "KnowledgeList").ItemsSource = knowledge;
-
-        List<string> groups = new List<string>();
-        foreach (CharacterNode group in Ordered(character.SkillGroups, "name", new[]
+        };
+        string[] knowledgeCategories = { "Academic", "Interest", "Language", "Professional", "Street" };
+        string[] groupOrder =
         {
             "Acting", "Athletics", "Biotech", "Close Combat", "Conjuring", "Cracking",
             "Electronics", "Enchanting", "Firearms", "Influence", "Engineering",
             "Outdoors", "Sorcery", "Stealth", "Tasking"
-        }))
-            groups.Add(group.Field("name") + "  " + group.Field("base") + " / " + group.Field("karma"));
-        List(this, "SkillGroupList").ItemsSource = groups;
+        };
+        if (character.Created)
+        {
+            List<string> skills = new List<string>();
+            AddGrouped(skills, character.Skills, "skillcategory", skillCategories, (lines, skill, indent) => lines.Add(indent + SkillLine(skill)));
+            List(this, "SkillList").ItemsSource = skills;
+
+            List<CharacterNode> knowledgeSkills = new List<CharacterNode>(character.KnowledgeSkills);
+            knowledgeSkills.AddRange(character.KnowsoftSkills);
+            List<string> knowledge = new List<string>();
+            AddGrouped(knowledge, knowledgeSkills, "skillcategory", knowledgeCategories, (lines, skill, indent) => lines.Add(indent + SkillLine(skill)));
+            List(this, "KnowledgeList").ItemsSource = knowledge;
+
+            List<string> groups = new List<string>();
+            foreach (CharacterNode group in Ordered(character.SkillGroups, "name", groupOrder))
+                groups.Add(group.Field("name") + "  " + group.Field("base") + " / " + group.Field("karma"));
+            List(this, "SkillGroupList").ItemsSource = groups;
+        }
+        else
+        {
+            ShowSkillEditor("SkillList", "SkillEditor", "SkillRows", character.Skills, "skillcategory", skillCategories, 2, 2, SpendKarma);
+            List<CharacterNode> knowledgeSkills = new List<CharacterNode>(character.KnowledgeSkills);
+            knowledgeSkills.AddRange(character.KnowsoftSkills);
+            ShowSkillEditor("KnowledgeList", "KnowledgeEditor", "KnowledgeRows", knowledgeSkills, "skillcategory", knowledgeCategories, 1, 1, SpendKarma);
+            ShowPointList("SkillGroupList", "SkillGroupEditor", "SkillGroupRows", Ordered(character.SkillGroups, "name", groupOrder), 6, (spentBase, spentKarma) => SkillKarmaCost(spentBase, spentBase + spentKarma, 5, 5), SpendKarma);
+        }
 
         List<string> martialArts = new List<string>();
         foreach (CharacterNode art in character.MartialArts)
@@ -250,6 +277,244 @@ public partial class CharacterWindow : Window
     {
         int.TryParse(text, out int value);
         return value;
+    }
+
+    private static List<string> AttributeLines(CharacterFile character)
+    {
+        List<string> lines = new List<string>();
+        foreach (CharacterNode attribute in OrderedAttributes(character))
+            lines.Add(AttributeLine(attribute));
+        return lines;
+    }
+
+    private static List<CharacterNode> OrderedAttributes(CharacterFile character)
+    {
+        return Ordered(character.Attributes, "name", new[] { "BOD", "AGI", "REA", "STR", "WIL", "LOG", "INT", "CHA" });
+    }
+
+    private void ShowAttributeEditor(CharacterFile character, Action<int> spendKarma, Action<bool, int> spendAttributePoints)
+    {
+        this.FindControl<ListBox>("AttributeList").IsVisible = false;
+        this.FindControl<ScrollViewer>("AttributeEditor").IsVisible = true;
+        StackPanel rows = this.FindControl<StackPanel>("AttributeRows");
+        rows.Children.Add(PointHeader());
+        foreach (CharacterNode attribute in OrderedAttributes(character))
+        {
+            int min = Count(attribute.Field("metatypemin"));
+            int max = Count(attribute.Field("metatypemax"));
+            bool special = IsSpecial(attribute.Field("name"));
+            rows.Children.Add(PointRow(
+                AttributeName(attribute.Field("name")),
+                min + " / " + max,
+                attribute,
+                Math.Max(max - min, 0),
+                true,
+                (spentBase, spentKarma) => AttributeKarmaCost(min + spentBase, spentKarma),
+                spendKarma,
+                delta => spendAttributePoints(special, delta)));
+        }
+    }
+
+    private void ShowSkillEditor(string listName, string editorName, string rowsName, IEnumerable<CharacterNode> skills, string categoryField, string[] order, int improve, int newly, Action<int> spendKarma)
+    {
+        this.FindControl<ListBox>(listName).IsVisible = false;
+        this.FindControl<ScrollViewer>(editorName).IsVisible = true;
+        StackPanel rows = this.FindControl<StackPanel>(rowsName);
+        rows.Children.Add(PointHeader());
+        List<CharacterNode> remaining = new List<CharacterNode>(skills);
+        foreach (string category in order)
+            AddPointCategory(rows, remaining, categoryField, category, category, improve, newly, spendKarma);
+        while (remaining.Count > 0)
+        {
+            string category = remaining[0].Field(categoryField);
+            AddPointCategory(rows, remaining, categoryField, category, category.Length == 0 ? "Other" : category, improve, newly, spendKarma);
+        }
+    }
+
+    private static void AddPointCategory(StackPanel rows, List<CharacterNode> remaining, string categoryField, string category, string header, int improve, int newly, Action<int> spendKarma)
+    {
+        List<CharacterNode> match = new List<CharacterNode>();
+        for (int i = 0; i < remaining.Count; i++)
+        {
+            if (remaining[i].Field(categoryField) != category)
+                continue;
+            match.Add(remaining[i]);
+            remaining.RemoveAt(i);
+            i--;
+        }
+        if (match.Count == 0)
+            return;
+        rows.Children.Add(new TextBlock { Text = header, FontWeight = FontWeight.Bold, Margin = new Thickness(0, 8, 0, 2) });
+        foreach (CharacterNode skill in match)
+            rows.Children.Add(PointRow(SkillLabel(skill), string.Empty, skill, 6, false, (spentBase, spentKarma) => SkillKarmaCost(spentBase, spentBase + spentKarma, improve, newly), spendKarma, null));
+    }
+
+    private void ShowPointList(string listName, string editorName, string rowsName, IEnumerable<CharacterNode> nodes, int cap, Func<int, int, int> karmaCost, Action<int> spendKarma)
+    {
+        this.FindControl<ListBox>(listName).IsVisible = false;
+        this.FindControl<ScrollViewer>(editorName).IsVisible = true;
+        StackPanel rows = this.FindControl<StackPanel>(rowsName);
+        rows.Children.Add(PointHeader());
+        foreach (CharacterNode node in nodes)
+            rows.Children.Add(PointRow(node.Field("name"), string.Empty, node, cap, false, karmaCost, spendKarma, null));
+    }
+
+    private static int AttributeKarmaCost(int starting, int karma)
+    {
+        if (karma <= 0)
+            return 0;
+        return (2 * starting + karma + 1) * karma / 2 * 5;
+    }
+
+    private static int SkillKarmaCost(int lower, int upper, int improve, int newly)
+    {
+        if (lower >= upper)
+            return 0;
+        int levels = upper * (upper + 1) / 2 - lower * (lower + 1) / 2;
+        if (lower == 0)
+            return (levels - 1) * improve + newly;
+        return levels * improve;
+    }
+
+    private static Control PointHeader()
+    {
+        return PointGrid("Name", "Limits", "Base", "Karma", "Total");
+    }
+
+    private static bool IsSpecial(string name)
+    {
+        switch (name.ToUpperInvariant())
+        {
+            case "DEP":
+            case "EDG":
+            case "ESS":
+            case "MAG":
+            case "MAGADEPT":
+            case "RES":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static int SumBase(CharacterFile character, bool special)
+    {
+        int sum = 0;
+        foreach (CharacterNode attribute in character.Attributes)
+        {
+            if (IsSpecial(attribute.Field("name")) != special)
+                continue;
+            sum += Count(attribute.Field("base"));
+        }
+        return sum;
+    }
+
+    private static Control PointRow(string label, string limits, CharacterNode node, int cap, bool hasTotal, Func<int, int, int> karmaCost, Action<int> spendKarma, Action<int> spendBase)
+    {
+        int basePoints = Count(node.Field("base"));
+        int karma = Count(node.Field("karma"));
+        int total = hasTotal ? Count(node.Field("totalvalue")) : basePoints + karma;
+        int spent = karmaCost(basePoints, karma);
+        TextBlock totalLabel = new TextBlock { Text = total.ToString(), VerticalAlignment = VerticalAlignment.Center };
+        NumericUpDown baseBox = Spinner(basePoints, Math.Max(Math.Max(cap - karma, 0), basePoints));
+        NumericUpDown karmaBox = Spinner(karma, Math.Max(Math.Max(cap - basePoints, 0), karma));
+        bool updating = false;
+        void Apply()
+        {
+            if (updating)
+                return;
+            updating = true;
+            try
+            {
+                int newBase = (int)(baseBox.Value ?? 0);
+                int newKarma = (int)(karmaBox.Value ?? 0);
+                if (newBase + newKarma > cap && newBase + newKarma > basePoints + karma)
+                {
+                    newBase = basePoints;
+                    newKarma = karma;
+                    baseBox.Value = newBase;
+                    karmaBox.Value = newKarma;
+                }
+                int baseDelta = newBase - basePoints;
+                int delta = baseDelta + (newKarma - karma);
+                int newSpent = karmaCost(newBase, newKarma);
+                int karmaDelta = newSpent - spent;
+                basePoints = newBase;
+                karma = newKarma;
+                total += delta;
+                spent = newSpent;
+                node.SetField("base", basePoints.ToString());
+                node.SetField("karma", karma.ToString());
+                spendKarma(karmaDelta);
+                if (spendBase != null)
+                    spendBase(baseDelta);
+                if (hasTotal)
+                    node.SetField("totalvalue", total.ToString());
+                totalLabel.Text = total.ToString();
+                baseBox.Maximum = Math.Max(Math.Max(cap - karma, 0), basePoints);
+                karmaBox.Maximum = Math.Max(Math.Max(cap - basePoints, 0), karma);
+            }
+            finally
+            {
+                updating = false;
+            }
+        }
+        baseBox.ValueChanged += (_, __) => Apply();
+        karmaBox.ValueChanged += (_, __) => Apply();
+        Grid grid = PointGrid(label, limits, null, null, null);
+        grid.Children.Add(baseBox);
+        Grid.SetColumn(baseBox, 2);
+        grid.Children.Add(karmaBox);
+        Grid.SetColumn(karmaBox, 3);
+        grid.Children.Add(totalLabel);
+        Grid.SetColumn(totalLabel, 4);
+        return grid;
+    }
+
+    private static Grid PointGrid(string name, string limits, string baseText, string karmaText, string totalText)
+    {
+        Grid grid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("2*,90,80,80,40") };
+        AddCell(grid, new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center }, 0);
+        AddCell(grid, new TextBlock { Text = limits, VerticalAlignment = VerticalAlignment.Center }, 1);
+        if (baseText != null)
+            AddCell(grid, new TextBlock { Text = baseText, VerticalAlignment = VerticalAlignment.Center }, 2);
+        if (karmaText != null)
+            AddCell(grid, new TextBlock { Text = karmaText, VerticalAlignment = VerticalAlignment.Center }, 3);
+        if (totalText != null)
+            AddCell(grid, new TextBlock { Text = totalText, VerticalAlignment = VerticalAlignment.Center }, 4);
+        return grid;
+    }
+
+    private static void AddCell(Grid grid, Control control, int column)
+    {
+        grid.Children.Add(control);
+        Grid.SetColumn(control, column);
+    }
+
+    private static NumericUpDown Spinner(int value, int maximum)
+    {
+        return new NumericUpDown
+        {
+            Minimum = 0,
+            Maximum = maximum,
+            Value = value,
+            Increment = 1,
+            FormatString = "0",
+            Width = 72,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+    }
+
+    private static string SkillLabel(CharacterNode skill)
+    {
+        string specs = string.Empty;
+        foreach (CharacterNode spec in skill.Children("specs", "spec"))
+        {
+            if (specs.Length > 0)
+                specs += ", ";
+            specs += spec.Field("name");
+        }
+        return specs.Length == 0 ? skill.Field("name") : skill.Field("name") + " (" + specs + ")";
     }
 
     private static string AttributeLine(CharacterNode attribute)

@@ -19,6 +19,16 @@ public sealed class CharacterNode
         return Read(Element, name);
     }
 
+    public void SetField(string name, string value)
+    {
+        if (Element == null || string.IsNullOrEmpty(name))
+            return;
+        XElement child = Element.Element(name);
+        if (child == null)
+            Element.Add(child = new XElement(name));
+        child.Value = value;
+    }
+
     public IEnumerable<CharacterNode> Children(string container, string item)
     {
         return ReadChildren(Element, container, item);
@@ -92,6 +102,8 @@ public sealed class CharacterFile
     public string Notes => Field("notes");
     public string GameNotes => Field("gamenotes");
     public string Karma => Field("karma");
+    public string TotalAttributes => Field("totalattributes");
+    public string TotalSpecial => Field("totalspecial");
     public string Nuyen => Field("nuyen");
     public string StreetCred => Field("streetcred");
     public string Notoriety => Field("notoriety");

@@ -18,10 +18,13 @@
                 <TextBlock x:Name="StunCMLabel" Margin="0,4,0,0"/>
             </StackPanel>
             <Grid ColumnDefinitions="*,*">
-              <DockPanel Grid.Column="0" Margin="0,0,6,0">
-                <TextBlock DockPanel.Dock="Top" Text="Attributes" FontWeight="Bold" Margin="0,0,0,6"/>
-                <ListBox x:Name="AttributeList"/>
-              </DockPanel>
+          <DockPanel Grid.Column="0" Margin="0,0,6,0">
+            <TextBlock DockPanel.Dock="Top" Text="Attributes" FontWeight="Bold" Margin="0,0,0,6"/>
+            <ListBox x:Name="AttributeList"/>
+            <ScrollViewer x:Name="AttributeEditor" IsVisible="False">
+              <StackPanel x:Name="AttributeRows" Spacing="4"/>
+            </ScrollViewer>
+          </DockPanel>
               <DockPanel Grid.Column="1" Margin="6,0,0,0">
                 <TextBlock DockPanel.Dock="Top" Text="Qualities" FontWeight="Bold" Margin="0,0,0,6"/>
                 <ListBox x:Name="QualityList"/>
@@ -32,13 +35,28 @@
       <TabItem Header="Skills">
         <TabControl>
           <TabItem Header="Active">
-            <ListBox x:Name="SkillList"/>
+            <Grid>
+              <ListBox x:Name="SkillList"/>
+              <ScrollViewer x:Name="SkillEditor" IsVisible="False">
+                <StackPanel x:Name="SkillRows" Spacing="4"/>
+              </ScrollViewer>
+            </Grid>
           </TabItem>
           <TabItem Header="Knowledge">
-            <ListBox x:Name="KnowledgeList"/>
+            <Grid>
+              <ListBox x:Name="KnowledgeList"/>
+              <ScrollViewer x:Name="KnowledgeEditor" IsVisible="False">
+                <StackPanel x:Name="KnowledgeRows" Spacing="4"/>
+              </ScrollViewer>
+            </Grid>
           </TabItem>
           <TabItem Header="Groups">
-            <ListBox x:Name="SkillGroupList"/>
+            <Grid>
+              <ListBox x:Name="SkillGroupList"/>
+              <ScrollViewer x:Name="SkillGroupEditor" IsVisible="False">
+                <StackPanel x:Name="SkillGroupRows" Spacing="4"/>
+              </ScrollViewer>
+            </Grid>
           </TabItem>
         </TabControl>
       </TabItem>
