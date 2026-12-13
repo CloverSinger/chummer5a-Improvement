@@ -114,38 +114,99 @@ public partial class MainWindow : Window
             string path = file.TryGetLocalPath();
             if (string.IsNullOrEmpty(path))
                 path = file.Path.IsAbsoluteUri ? file.Path.LocalPath : file.Path.ToString();
-            file.Dispose();
 
             LoadingWindow progress = new LoadingWindow();
             progress.Show(this);
             progress.Reset(1);
             progress.Step(Path.GetFileName(path));
             // todo: load xml for comrpessed files
-            string xml;
-            if (path.EndsWith(".chum5lz")) 
+            string xml = string.Empty;
+            try
             {
-                xml = await LZMARead(path);
+                if (path.EndsWith(".chum5lz")) 
+                {
+                    xml = await LZMARead(path);
+                }
+                else
+                {
+                    xml = await XMLRead(path);
+                }
             }
-            else
+            catch (Exception ex)
             {
-                xml = await File.ReadAllTextAsync(path);
+                xml = ex.Message;
             }
             progress.Close();
-#if DEBUG
-            Window viewer = new Window
+            string text = string.Empty;
+            CharacterFile character = new CharacterFile();
+            try
             {
-                Title = Path.GetFileName(path),
-                Width = 800,
-                Height = 600,
-                Content = new TextBox
+                character.FromXml(xml);
+            }
+            catch (Exception ex)
+            {
+                text = ex.Message;
+            }
+#if DEBUG
+            
+            try
+            {
+                foreach (CharacterNode attribute in character.Attributes)
                 {
-                    Text = xml,
-                    IsReadOnly = true,
-                    AcceptsReturn = true
+                    text += attribute.Field("name") + " - " + attribute.Field("totalvalue") + "\n";
                 }
-            };
-            viewer.Show(this);
+            }
+            catch (Exception ex)
+            {
+                text = ex.Message;
+            }
+            try 
+            {
+                Window viewXML = new Window
+                {
+                    Title = "XML",
+                    Width = 800,
+                    Height = 600,
+                    Content = new TextBox
+                    {
+                        Text = xml,
+                        IsReadOnly = true,
+                        AcceptsReturn = true
+                    }
+                };
+                Window viewer = new Window
+                {
+                    Title = Path.GetFileName(path),
+                    Width = 800,
+                    Height = 600,
+                    Content = new TextBox
+                    {
+                        Text = text,
+                        IsReadOnly = true,
+                        AcceptsReturn = true
+                    }
+                };
+                viewer.Show(this);
+                viewXML.Show(this);
+            }
+            catch (Exception ex)
+            {
+                Window viewer = new Window
+                {
+                    Title = Path.GetFileName(path),
+                    Width = 800,
+                    Height = 600,
+                    Content = new TextBox
+                    {
+                        Text = ex.Message,
+                        IsReadOnly = true,
+                        AcceptsReturn = true
+                    }
+                };
+                viewer.Show(this);
+            }
 #endif
+            file.Dispose();
         }
     }
     async Task<string> LZMARead(string path) 
@@ -163,6 +224,16 @@ public partial class MainWindow : Window
             SharpCompress.Compressors.LZMA.Decoder decoder = new SharpCompress.Compressors.LZMA.Decoder();
             decoder.SetDecoderProperties(properties);
             decoder.Code(input, output, compressedSize, uncompressedSize, null);
+            return Encoding.UTF8.GetString(output.ToArray());
+        }
+    }
+
+    async Task<string> XMLRead(string path) 
+    {
+        using (FileStream input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (MemoryStream output = new MemoryStream())
+        {
+            input.CopyTo(output);
             return Encoding.UTF8.GetString(output.ToArray());
         }
     }
