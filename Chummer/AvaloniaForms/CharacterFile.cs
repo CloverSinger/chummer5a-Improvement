@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Xml.Linq;
 using System.IO;
+using System;
 
 namespace Chummer.AvaloniaForms;
 
@@ -51,6 +52,7 @@ public sealed class CharacterFile
     private XElement _character;
 
     public string Name => Field("name");
+    public bool Created => string.Equals(Field("created"), "True", StringComparison.Ordinal);
     public string Alias => Field("alias");
     public string Metatype => Field("metatype");
     public string Gender => Field("gender");

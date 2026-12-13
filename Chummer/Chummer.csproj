@@ -25765,6 +25765,7 @@
     <Compile Include="AvaloniaForms/LoadingWindow.axaml.cs" />
     <Compile Include="AvaloniaForms/PromptWindow.axaml.cs" />
     <Compile Include="AvaloniaForms/CharacterFile.cs" />
+    <Compile Include="AvaloniaForms/CharacterWindow.axaml.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.2.1" />

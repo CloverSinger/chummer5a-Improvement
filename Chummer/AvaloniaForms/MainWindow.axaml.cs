@@ -147,64 +147,66 @@ public partial class MainWindow : Window
             {
                 text = ex.Message;
             }
+            CharacterWindow window = new CharacterWindow(character);
+            window.Show(this);
 #if DEBUG
             
-            try
-            {
-                foreach (CharacterNode attribute in character.Attributes)
-                {
-                    text += attribute.Field("name") + " - " + attribute.Field("totalvalue") + "\n";
-                }
-            }
-            catch (Exception ex)
-            {
-                text = ex.Message;
-            }
-            try 
-            {
-                Window viewXML = new Window
-                {
-                    Title = "XML",
-                    Width = 800,
-                    Height = 600,
-                    Content = new TextBox
-                    {
-                        Text = xml,
-                        IsReadOnly = true,
-                        AcceptsReturn = true
-                    }
-                };
-                Window viewer = new Window
-                {
-                    Title = Path.GetFileName(path),
-                    Width = 800,
-                    Height = 600,
-                    Content = new TextBox
-                    {
-                        Text = text,
-                        IsReadOnly = true,
-                        AcceptsReturn = true
-                    }
-                };
-                viewer.Show(this);
-                viewXML.Show(this);
-            }
-            catch (Exception ex)
-            {
-                Window viewer = new Window
-                {
-                    Title = Path.GetFileName(path),
-                    Width = 800,
-                    Height = 600,
-                    Content = new TextBox
-                    {
-                        Text = ex.Message,
-                        IsReadOnly = true,
-                        AcceptsReturn = true
-                    }
-                };
-                viewer.Show(this);
-            }
+            // try
+            // {
+            //     foreach (CharacterNode attribute in character.Attributes)
+            //     {
+            //         text += attribute.Field("name") + " - " + attribute.Field("totalvalue") + "\n";
+            //     }
+            // }
+            // catch (Exception ex)
+            // {
+            //     text = ex.Message;
+            // }
+            // try 
+            // {
+            //     Window viewXML = new Window
+            //     {
+            //         Title = "XML",
+            //         Width = 800,
+            //         Height = 600,
+            //         Content = new TextBox
+            //         {
+            //             Text = xml,
+            //             IsReadOnly = true,
+            //             AcceptsReturn = true
+            //         }
+            //     };
+            //     Window viewer = new Window
+            //     {
+            //         Title = Path.GetFileName(path),
+            //         Width = 800,
+            //         Height = 600,
+            //         Content = new TextBox
+            //         {
+            //             Text = text,
+            //             IsReadOnly = true,
+            //             AcceptsReturn = true
+            //         }
+            //     };
+            //     viewer.Show(this);
+            //     viewXML.Show(this);
+            // }
+            // catch (Exception ex)
+            // {
+            //     Window viewer = new Window
+            //     {
+            //         Title = Path.GetFileName(path),
+            //         Width = 800,
+            //         Height = 600,
+            //         Content = new TextBox
+            //         {
+            //             Text = ex.Message,
+            //             IsReadOnly = true,
+            //             AcceptsReturn = true
+            //         }
+            //     };
+            //     viewer.Show(this);
+            // }
 #endif
             file.Dispose();
         }
