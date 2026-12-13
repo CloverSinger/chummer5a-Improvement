@@ -8,6 +8,7 @@ using Avalonia.Threading;
 using NLog;
 using Avalonia.Markup.Xaml;
 using Avalonia.Platform.Storage;
+using System.IO;
 using System.Collections.Generic;
 namespace Chummer.AvaloniaForms;
 
@@ -113,7 +114,29 @@ public partial class MainWindow : Window
             if (string.IsNullOrEmpty(path))
                 path = file.Path.IsAbsoluteUri ? file.Path.LocalPath : file.Path.ToString();
             file.Dispose();
-            // path is one file OpenFile would pass to Program.LoadCharacterAsync
+
+            LoadingWindow progress = new LoadingWindow();
+            progress.Show(this);
+            progress.Reset(1);
+            progress.Step(Path.GetFileName(path));
+            // todo: load xml for comrpessed files
+            string xml = await File.ReadAllTextAsync(path);
+            progress.Close();
+#if DEBUG
+            Window viewer = new Window
+            {
+                Title = Path.GetFileName(path),
+                Width = 800,
+                Height = 600,
+                Content = new TextBox
+                {
+                    Text = xml,
+                    IsReadOnly = true,
+                    AcceptsReturn = true
+                }
+            };
+            viewer.Show(this);
+#endif
         }
     }
 }

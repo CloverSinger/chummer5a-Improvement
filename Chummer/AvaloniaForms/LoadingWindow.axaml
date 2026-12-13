@@ -1,0 +1,13 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Chummer.AvaloniaForms.LoadingWindow"
+        Title="Loading"
+        Width="420" Height="120"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False">
+  <StackPanel Margin="12" Spacing="8">
+    <TextBlock x:Name="StatusText" Text="Loading..."/>
+    <ProgressBar x:Name="LoadProgress" Minimum="0" Maximum="100" Height="20"/>
+  </StackPanel>
+</Window>
