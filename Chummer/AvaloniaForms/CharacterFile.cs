@@ -455,6 +455,9 @@ public sealed class CharacterFile
             new XElement("source", source ?? string.Empty),
             new XElement("page", page ?? string.Empty),
             new XElement("accuracy", accuracy ?? string.Empty),
+            new XElement("ammobonus", "0"),
+            new XElement("ammoreplace"),
+            new XElement("modifyammocapacity"),
             new XElement("notes"),
             new XElement("notesColor", "Black"));
         accessories.Add(item);
@@ -629,6 +632,41 @@ public sealed class CharacterFile
             new XElement("notes"),
             new XElement("discountedcost", "False"));
         mounts.Add(item);
+        return new CharacterNode(item);
+    }
+
+    public CharacterNode AddWeaponMountMod(CharacterNode mount, string id, string name, string category, string slots, int rating, string avail, string cost, string source, string page, string ammoBonus, string ammoReplace, string ammoBonusPercent)
+    {
+        if (mount == null || mount.Element == null)
+            return null;
+        XElement mods = mount.Element.Element("mods");
+        if (mods == null)
+            mount.Element.Add(mods = new XElement("mods"));
+        XElement item = new XElement("mod",
+            new XElement("sourceid", id ?? string.Empty),
+            new XElement("guid", Guid.NewGuid().ToString("D")),
+            new XElement("name", name ?? string.Empty),
+            new XElement("category", category ?? string.Empty),
+            new XElement("limit"),
+            new XElement("slots", slots ?? "0"),
+            new XElement("rating", rating.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new XElement("maxrating", "0"),
+            new XElement("avail", avail ?? string.Empty),
+            new XElement("cost", cost ?? "0"),
+            new XElement("markup", "0"),
+            new XElement("extra"),
+            new XElement("source", source ?? string.Empty),
+            new XElement("page", page ?? string.Empty),
+            new XElement("included", "False"),
+            new XElement("equipped", "True"),
+            new XElement("ammobonus", ammoBonus == null || ammoBonus.Length == 0 ? "0" : ammoBonus),
+            new XElement("ammoreplace", ammoReplace ?? string.Empty),
+            new XElement("ammobonuspercent", ammoBonusPercent == null || ammoBonusPercent.Length == 0 ? "0" : ammoBonusPercent),
+            new XElement("weapons"),
+            new XElement("notes"),
+            new XElement("notesColor", "Black"),
+            new XElement("discountedcost", "False"));
+        mods.Add(item);
         return new CharacterNode(item);
     }
 

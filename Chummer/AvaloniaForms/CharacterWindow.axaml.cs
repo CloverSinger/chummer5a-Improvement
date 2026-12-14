@@ -7673,7 +7673,29 @@ public partial class CharacterWindow : Window
         public string Rc = string.Empty;
         public string Conceal = string.Empty;
         public string Accuracy = string.Empty;
+        public string AmmoBonus = string.Empty;
+        public string AmmoReplace = string.Empty;
+        public string ModifyAmmo = string.Empty;
         public int MaxRating;
+        public XElement Required;
+        public XElement Forbidden;
+    }
+
+    private sealed class WeaponMountModInfo
+    {
+        public string Id = string.Empty;
+        public string Name = string.Empty;
+        public string Category = string.Empty;
+        public string Cost = string.Empty;
+        public string Slots = string.Empty;
+        public string Avail = string.Empty;
+        public string Source = string.Empty;
+        public string Page = string.Empty;
+        public string RatingText = string.Empty;
+        public string AmmoBonus = string.Empty;
+        public string AmmoReplace = string.Empty;
+        public string AmmoBonusPercent = string.Empty;
+        public bool OptionalDrone;
         public XElement Required;
         public XElement Forbidden;
     }
@@ -8078,6 +8100,7 @@ public partial class CharacterWindow : Window
     private static List<ArmorModInfo> _armorMods;
     private static List<VehicleModInfo> _vehicleMods;
     private static List<WeaponMountPart> _weaponMounts;
+    private static List<WeaponMountModInfo> _weaponMountMods;
 
     private void ShowPurchases(CharacterFile character, Action refresh, PurchaseKind kind)
     {
@@ -8390,7 +8413,12 @@ public partial class CharacterWindow : Window
             AppendDetail(line, item, "damage");
             AppendDetail(line, item, "ap");
             AppendDetail(line, item, "mode");
-            AppendDetail(line, item, "ammo");
+            string ammo = WeaponAmmoText(item);
+            if (ammo.Length > 0)
+            {
+                line.Append("  ");
+                line.Append(ammo);
+            }
         }
         else if (kind == PurchaseKind.Drug)
         {
@@ -8664,6 +8692,7 @@ public partial class CharacterWindow : Window
         _armorMods = new List<ArmorModInfo>();
         _vehicleMods = new List<VehicleModInfo>();
         _weaponMounts = new List<WeaponMountPart>();
+        _weaponMountMods = new List<WeaponMountModInfo>();
         LoadPurchaseFile("armor.xml", "armors", "armor", _armor, _armorCategories, true, false);
         LoadPurchaseFile("weapons.xml", "weapons", "weapon", _weapons, _weaponCategories, true, true);
         LoadPurchaseFile("drugs.xml", "drugs", "drug", _drugs, _drugCategories, false, false);
@@ -8687,6 +8716,7 @@ public partial class CharacterWindow : Window
         {
             LoadVehicleMods(root);
             LoadWeaponMounts(root);
+            LoadWeaponMountMods(root);
         }
         if (file == "drugs.xml")
         {
@@ -8838,6 +8868,9 @@ public partial class CharacterWindow : Window
                 Rc = node.Element("rc")?.Value ?? string.Empty,
                 Conceal = node.Element("conceal")?.Value ?? string.Empty,
                 Accuracy = node.Element("accuracy")?.Value ?? string.Empty,
+                AmmoBonus = node.Element("ammobonus")?.Value ?? string.Empty,
+                AmmoReplace = node.Element("ammoreplace")?.Value ?? string.Empty,
+                ModifyAmmo = node.Element("modifyammocapacity")?.Value ?? string.Empty,
                 MaxRating = max,
                 Required = node.Element("required"),
                 Forbidden = node.Element("forbidden")
@@ -8991,6 +9024,12 @@ public partial class CharacterWindow : Window
         CharacterNode added = character.AddWeaponAccessory(weapon, selected.Id, selected.Name, mount, extra, selected.AddMount, selected.Rc, selected.MaxRating.ToString(System.Globalization.CultureInfo.InvariantCulture), rating, selected.Conceal, selected.Avail, costText, selected.Accuracy, selected.Source, selected.Page);
         if (added == null)
             return;
+        if (selected.AmmoBonus.Length > 0)
+            added.SetField("ammobonus", selected.AmmoBonus);
+        if (selected.AmmoReplace.Length > 0)
+            added.SetField("ammoreplace", selected.AmmoReplace);
+        if (selected.ModifyAmmo.Length > 0)
+            added.SetField("modifyammocapacity", selected.ModifyAmmo);
         SpendNuyen(character, -AccessoryPrice(weapon, added), refresh);
         BindPurchases(list, character, kind);
     }
@@ -9552,6 +9591,41 @@ public partial class CharacterWindow : Window
         }
     }
 
+    private static void LoadWeaponMountMods(XElement root)
+    {
+        if (_weaponMountMods == null)
+            _weaponMountMods = new List<WeaponMountModInfo>();
+        XElement mods = root.Element("weaponmountmods");
+        if (mods == null)
+            return;
+        foreach (XElement node in mods.Elements("mod"))
+        {
+            if (node.Element("hide") != null)
+                continue;
+            string name = node.Element("name")?.Value ?? string.Empty;
+            if (name.Length == 0)
+                continue;
+            _weaponMountMods.Add(new WeaponMountModInfo
+            {
+                Id = node.Element("id")?.Value ?? string.Empty,
+                Name = name,
+                Category = node.Element("category")?.Value ?? string.Empty,
+                Cost = node.Element("cost")?.Value ?? "0",
+                Slots = node.Element("slots")?.Value ?? "0",
+                Avail = node.Element("avail")?.Value ?? string.Empty,
+                Source = node.Element("source")?.Value ?? string.Empty,
+                Page = node.Element("page")?.Value ?? string.Empty,
+                RatingText = node.Element("rating")?.Value ?? string.Empty,
+                AmmoBonus = node.Element("ammobonus")?.Value ?? string.Empty,
+                AmmoReplace = node.Element("ammoreplace")?.Value ?? string.Empty,
+                AmmoBonusPercent = node.Element("ammobonuspercent")?.Value ?? string.Empty,
+                OptionalDrone = node.Element("optionaldrone") != null,
+                Required = node.Element("required"),
+                Forbidden = node.Element("forbidden")
+            });
+        }
+    }
+
     private Control WeaponMountLine(CharacterFile character, CharacterNode vehicle, CharacterNode mount, ListBox list, Action refresh)
     {
         bool included = mount.Field("included") == "True";
@@ -9564,7 +9638,7 @@ public partial class CharacterWindow : Window
             CharacterNode capturedMount = mount;
             remove.Click += (_, __) =>
             {
-                decimal nuyen = WeaponMountPrice(vehicle, capturedMount) + MountWeaponRefund(capturedMount);
+                decimal nuyen = WeaponMountPrice(vehicle, capturedMount) + WeaponMountModRefund(vehicle, capturedMount) + MountWeaponRefund(capturedMount);
                 if (capturedMount.Element.Parent != null)
                     capturedMount.Element.Remove();
                 SpendNuyen(character, nuyen, refresh);
@@ -9573,13 +9647,42 @@ public partial class CharacterWindow : Window
             AddCell(head, remove, 1);
         }
         body.Children.Add(head);
+        foreach (CharacterNode mod in mount.Children("mods", "mod"))
+            body.Children.Add(WeaponMountModLine(character, vehicle, mount, mod, list, refresh));
         foreach (CharacterNode weapon in mount.Children("weapons", "weapon"))
             body.Children.Add(MountWeaponLine(character, weapon, list, refresh));
-        Button addWeapon = new Button { Content = "Weapon", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0) };
+        StackPanel actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 4, 0, 0) };
         CharacterNode captured = mount;
+        Button addMod = new Button { Content = "Mod", HorizontalAlignment = HorizontalAlignment.Left };
+        addMod.Click += async (_, __) => await PickWeaponMountMod(character, vehicle, captured, list, refresh);
+        Button addWeapon = new Button { Content = "Weapon", HorizontalAlignment = HorizontalAlignment.Left };
         addWeapon.Click += async (_, __) => await PickMountWeapon(character, captured, list, refresh);
-        body.Children.Add(addWeapon);
+        actions.Children.Add(addMod);
+        actions.Children.Add(addWeapon);
+        body.Children.Add(actions);
         return body;
+    }
+
+    private static Control WeaponMountModLine(CharacterFile character, CharacterNode vehicle, CharacterNode mount, CharacterNode mod, ListBox list, Action refresh)
+    {
+        bool included = mod.Field("included") == "True";
+        string label = VehicleModLabel(mod);
+        if (included)
+            return new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(16, 2, 0, 0) };
+        Grid row = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,72"), Margin = new Thickness(16, 2, 0, 0) };
+        AddCell(row, new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center }, 0);
+        Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
+        CharacterNode captured = mod;
+        remove.Click += (_, __) =>
+        {
+            decimal nuyen = WeaponMountModPrice(vehicle, mount, captured);
+            if (captured.Element.Parent != null)
+                captured.Element.Remove();
+            SpendNuyen(character, nuyen, refresh);
+            BindPurchases(list, character, PurchaseKind.Vehicle);
+        };
+        AddCell(row, remove, 1);
+        return row;
     }
 
     private Control MountWeaponLine(CharacterFile character, CharacterNode weapon, ListBox list, Action refresh)
@@ -9588,7 +9691,11 @@ public partial class CharacterWindow : Window
         bool accessories = WeaponAllowsAccessories(weapon);
         StackPanel body = new StackPanel { Margin = new Thickness(16, 2, 0, 0) };
         Grid head = new Grid { ColumnDefinitions = ColumnDefinitions.Parse(included ? accessories ? "*,Auto" : "*" : accessories ? "*,Auto,72" : "*,72") };
-        AddCell(head, new TextBlock { Text = weapon.Field("name"), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center }, 0);
+        string weaponLabel = weapon.Field("name");
+        string ammo = WeaponAmmoText(weapon);
+        if (ammo.Length > 0)
+            weaponLabel += "  " + ammo;
+        AddCell(head, new TextBlock { Text = weaponLabel, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center }, 0);
         int column = 1;
         if (accessories)
         {
@@ -10066,6 +10173,7 @@ public partial class CharacterWindow : Window
         {
             if (mount.Field("included") != "True")
                 total += WeaponMountPrice(vehicle, mount);
+            total += WeaponMountModRefund(vehicle, mount);
             total += MountWeaponRefund(mount);
         }
         return total;
@@ -10081,6 +10189,346 @@ public partial class CharacterWindow : Window
         if (mount.Field("discountedcost") == "True")
             cost *= 0.9m;
         return cost;
+    }
+
+    private static int WeaponMountSlotUse(CharacterNode vehicle, CharacterNode mount)
+    {
+        if (mount.Field("equipped") == "False")
+            return 0;
+        int total = 0;
+        if (mount.Field("included") != "True")
+        {
+            total += VehicleModSlotCost(mount.Field("slots"), 0, vehicle);
+            foreach (CharacterNode option in mount.Children("weaponmountoptions", "weaponmountoption"))
+                total += VehicleModSlotCost(option.Field("slots"), 0, vehicle);
+        }
+        foreach (CharacterNode mod in mount.Children("mods", "mod"))
+        {
+            if (mod.Field("included") == "True")
+                continue;
+            total += VehicleModSlotCost(mod.Field("slots"), (int)DecimalOf(mod.Field("rating")), vehicle);
+        }
+        return total;
+    }
+
+    private static int MountParentSlots(CharacterNode vehicle, CharacterNode mount)
+    {
+        int total = VehicleModSlotCost(mount.Field("slots"), 0, vehicle);
+        foreach (CharacterNode option in mount.Children("weaponmountoptions", "weaponmountoption"))
+            total += VehicleModSlotCost(option.Field("slots"), 0, vehicle);
+        foreach (CharacterNode mod in mount.Children("mods", "mod"))
+        {
+            if (mod.Field("included") == "True")
+                continue;
+            total += VehicleModSlotCost(mod.Field("slots"), (int)DecimalOf(mod.Field("rating")), vehicle);
+        }
+        return total;
+    }
+
+    private static decimal WeaponMountModPrice(CharacterNode vehicle, CharacterNode mount, CharacterNode mod)
+    {
+        if (mod.Field("included") == "True")
+            return 0;
+        string slots = MountParentSlots(vehicle, mount).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        string parent = PointText(VehicleFormula(mount.Field("cost"), 0, vehicle));
+        string cost = mod.Field("cost");
+        cost = cost.Replace("{Parent Slots}", slots).Replace("Parent Slots", slots);
+        cost = cost.Replace("{Parent Cost}", parent).Replace("Parent Cost", parent);
+        decimal price = VehicleFormula(cost, (int)DecimalOf(mod.Field("rating")), vehicle);
+        if (mod.Field("discountedcost") == "True")
+            price *= 0.9m;
+        return price;
+    }
+
+    private static decimal WeaponMountModRefund(CharacterNode vehicle, CharacterNode mount)
+    {
+        decimal total = 0;
+        foreach (CharacterNode mod in mount.Children("mods", "mod"))
+        {
+            if (mod.Field("included") == "True")
+                continue;
+            total += WeaponMountModPrice(vehicle, mount, mod);
+        }
+        return total;
+    }
+
+    private async Task PickWeaponMountMod(CharacterFile character, CharacterNode vehicle, CharacterNode mount, ListBox list, Action refresh)
+    {
+        LoadPurchases();
+        bool drone = vehicle.Field("category").IndexOf("Drone", StringComparison.OrdinalIgnoreCase) >= 0;
+        int remaining = VehicleSlotsRemaining(vehicle, "Weapons");
+        List<CatalogItem> choices = new List<CatalogItem>();
+        foreach (WeaponMountModInfo info in _weaponMountMods)
+        {
+            if (!WeaponMountModAllowed(vehicle, drone, info))
+                continue;
+            if (VehicleModSlotCost(info.Slots, 0, vehicle) > remaining)
+                continue;
+            choices.Add(new CatalogItem { Id = info.Id, Name = info.Name });
+        }
+        choices.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.OrdinalIgnoreCase));
+        if (choices.Count == 0)
+        {
+            await VehicleNotice("No mods fit this mount.", "Weapon Mount Mod");
+            return;
+        }
+        CatalogItem picked = await AskCatalog("Weapon Mount Mod", choices);
+        if (picked == null)
+            return;
+        WeaponMountModInfo selected = null;
+        foreach (WeaponMountModInfo info in _weaponMountMods)
+        {
+            if (info.Id == picked.Id)
+            {
+                selected = info;
+                break;
+            }
+        }
+        if (selected == null)
+            return;
+        int rating = 0;
+        int max = 0;
+        int.TryParse(selected.RatingText, out max);
+        if (max > 1)
+        {
+            decimal? pickedRating = await AskNumber("Rating", selected.Name, 1, max, 1, true);
+            if (!pickedRating.HasValue)
+                return;
+            rating = (int)pickedRating.Value;
+            if (VehicleModSlotCost(selected.Slots, rating, vehicle) > remaining)
+                return;
+        }
+        string costText = selected.Cost;
+        if (costText.StartsWith("Variable(", StringComparison.Ordinal) && costText.EndsWith(")"))
+        {
+            string span = costText.Substring("Variable(".Length, costText.Length - "Variable(".Length - 1);
+            int hyphen = span.IndexOf('-');
+            decimal minimum = 0;
+            decimal maximum = 1000000;
+            if (hyphen >= 0)
+            {
+                minimum = DecimalOf(span.Substring(0, hyphen));
+                maximum = DecimalOf(span.Substring(hyphen + 1));
+            }
+            else
+                minimum = DecimalOf(span);
+            if (maximum > 1000000)
+                maximum = 1000000;
+            decimal? pickedCost = await AskNumber("Cost", selected.Name, minimum, maximum, minimum, false);
+            if (!pickedCost.HasValue)
+                return;
+            costText = PointText(pickedCost.Value);
+        }
+        CharacterNode added = character.AddWeaponMountMod(mount, selected.Id, selected.Name, selected.Category, selected.Slots, rating, selected.Avail, costText, selected.Source, selected.Page, selected.AmmoBonus, selected.AmmoReplace, selected.AmmoBonusPercent);
+        if (added == null)
+            return;
+        SpendNuyen(character, -WeaponMountModPrice(vehicle, mount, added), refresh);
+        BindPurchases(list, character, PurchaseKind.Vehicle);
+    }
+
+    private static bool WeaponMountModAllowed(CharacterNode vehicle, bool drone, WeaponMountModInfo info)
+    {
+        if (!drone && info.OptionalDrone)
+            return false;
+        if (info.Forbidden != null && info.Forbidden.HasElements && VehicleRuleMet(vehicle, info.Forbidden))
+            return false;
+        if (info.Required == null)
+            return true;
+        foreach (XElement child in info.Required.Elements())
+        {
+            if (!VehicleRuleMet(vehicle, child))
+                return false;
+        }
+        return true;
+    }
+
+    private static string WeaponAmmoText(CharacterNode weapon)
+    {
+        if (weapon == null || weapon.Element == null)
+            return string.Empty;
+        string source = weapon.Field("ammo");
+        if (source.Length == 0)
+            return string.Empty;
+        List<string> tokens = SplitAmmo(source);
+        decimal percent = 0;
+        decimal flat = 0;
+        decimal factor = 1;
+        List<CharacterNode> accessories = new List<CharacterNode>();
+        foreach (CharacterNode accessory in weapon.Children("accessories", "accessory"))
+        {
+            if (accessory.Field("equipped") == "False")
+                continue;
+            accessories.Add(accessory);
+            string replace = AccessoryAmmoValue(accessory, "ammoreplace");
+            if (replace.Length > 0)
+                tokens = SplitAmmo(replace);
+            percent += CyberwareFormula(AccessoryAmmoValue(accessory, "ammobonus"), (int)DecimalOf(accessory.Field("rating")));
+        }
+        CharacterNode mount = WeaponParentMount(weapon);
+        if (mount != null)
+        {
+            foreach (CharacterNode mod in mount.Children("mods", "mod"))
+            {
+                if (mod.Field("equipped") == "False")
+                    continue;
+                string replace = mod.Field("ammoreplace");
+                if (replace.Length > 0)
+                    tokens = SplitAmmo(replace);
+                decimal bonusPercent = DecimalOf(mod.Field("ammobonuspercent"));
+                if (bonusPercent != 0)
+                    factor *= bonusPercent / 100;
+                flat += DecimalOf(mod.Field("ammobonus"));
+            }
+        }
+        StringBuilder text = new StringBuilder();
+        foreach (string token in tokens)
+        {
+            if (text.Length > 0)
+                text.Append(' ');
+            text.Append(AmmoToken(token, source, accessories, percent, flat, factor));
+        }
+        return text.ToString();
+    }
+
+    private static string AmmoToken(string token, string weaponAmmo, List<CharacterNode> accessories, decimal percent, decimal flat, decimal factor)
+    {
+        int paren = token.IndexOf('(');
+        if (paren < 0)
+            return token;
+        string number = token.Substring(0, paren);
+        string suffix = token.Substring(paren);
+        string prepend = string.Empty;
+        int mul = number.IndexOf('x');
+        int times = number.IndexOf('×');
+        if (times >= 0 && (mul < 0 || times < mul))
+            mul = times;
+        if (mul >= 0)
+        {
+            prepend = number.Substring(0, mul + 1);
+            number = number.Substring(mul + 1);
+        }
+        string expr = number;
+        foreach (CharacterNode accessory in accessories)
+        {
+            string modify = AccessoryAmmoValue(accessory, "modifyammocapacity");
+            if (modify.Length == 0)
+                continue;
+            expr = BalanceParens("(" + expr + modify.Replace(" div ", " / ") + ")");
+        }
+        expr = expr.Replace("Weapon", AmmoCapacityNumber(weaponAmmo));
+        decimal ammo = CyberwareFormula(expr, 0) + flat;
+        if (percent != 0)
+            ammo += ammo * percent / 100;
+        if (factor != 1)
+            ammo *= factor;
+        return prepend + VehicleWhole(ammo).ToString(System.Globalization.CultureInfo.InvariantCulture) + suffix;
+    }
+
+    private static string BalanceParens(string text)
+    {
+        int open = 0;
+        int close = 0;
+        foreach (char c in text)
+        {
+            if (c == '(')
+                open++;
+            else if (c == ')')
+                close++;
+        }
+        if (open > close)
+            return text + new string(')', open - close);
+        if (close > open)
+            return new string('(', close - open) + text;
+        return text;
+    }
+
+    private static List<string> SplitAmmo(string ammo)
+    {
+        List<string> tokens = new List<string>();
+        foreach (string part in ammo.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+            tokens.Add(part);
+        return tokens;
+    }
+
+    private static string AmmoCapacityNumber(string ammo)
+    {
+        int mul = ammo.IndexOf('x');
+        int times = ammo.IndexOf('×');
+        if (times >= 0 && (mul < 0 || times < mul))
+            mul = times;
+        if (mul >= 0)
+        {
+            bool digits = true;
+            for (int i = 0; i < mul; i++)
+            {
+                if (!char.IsDigit(ammo[i]))
+                {
+                    digits = false;
+                    break;
+                }
+            }
+            if (digits)
+                ammo = ammo.Substring(mul + 1);
+            int last = ammo.LastIndexOf('x');
+            int lastTimes = ammo.LastIndexOf('×');
+            if (lastTimes > last)
+                last = lastTimes;
+            if (last >= 0)
+            {
+                digits = true;
+                for (int i = ammo.Length - 1; i > last; i--)
+                {
+                    if (!char.IsDigit(ammo[i]))
+                    {
+                        digits = false;
+                        break;
+                    }
+                }
+                if (digits)
+                    ammo = ammo.Substring(0, last);
+            }
+        }
+        int paren = ammo.IndexOf('(');
+        if (paren >= 0)
+            ammo = ammo.Substring(0, paren);
+        return ammo.Trim();
+    }
+
+    private static CharacterNode WeaponParentMount(CharacterNode weapon)
+    {
+        XElement parent = weapon.Element.Parent;
+        if (parent == null || parent.Parent == null || parent.Parent.Name.LocalName != "weaponmount")
+            return null;
+        return new CharacterNode(parent.Parent);
+    }
+
+    private static string AccessoryAmmoValue(CharacterNode accessory, string name)
+    {
+        if (accessory.Element != null && accessory.Element.Element(name) != null)
+            return accessory.Field(name);
+        WeaponAccessoryInfo info = AccessoryCatalog(accessory);
+        if (info == null)
+            return string.Empty;
+        if (name == "ammobonus")
+            return info.AmmoBonus;
+        if (name == "ammoreplace")
+            return info.AmmoReplace;
+        if (name == "modifyammocapacity")
+            return info.ModifyAmmo;
+        return string.Empty;
+    }
+
+    private static WeaponAccessoryInfo AccessoryCatalog(CharacterNode accessory)
+    {
+        string id = accessory.Field("sourceid");
+        if (id.Length == 0 || _accessories == null)
+            return null;
+        foreach (WeaponAccessoryInfo info in _accessories)
+        {
+            if (info.Id == id)
+                return info;
+        }
+        return null;
     }
 
     private async Task PickVehicleMod(CharacterFile character, CharacterNode vehicle, ListBox list, Action refresh)
@@ -10296,9 +10744,7 @@ public partial class CharacterWindow : Window
         }
         foreach (CharacterNode mount in vehicle.Children("weaponmounts", "weaponmount"))
         {
-            if (mount.Field("included") == "True" || mount.Field("equipped") == "False")
-                continue;
-            used += VehicleModSlotCost(mount.Field("slots"), 0, vehicle);
+            used += WeaponMountSlotUse(vehicle, mount);
         }
         return capacity - used;
     }
@@ -10319,9 +10765,7 @@ public partial class CharacterWindow : Window
         {
             foreach (CharacterNode mount in vehicle.Children("weaponmounts", "weaponmount"))
             {
-                if (mount.Field("included") == "True" || mount.Field("equipped") == "False")
-                    continue;
-                used += VehicleModSlotCost(mount.Field("slots"), 0, vehicle);
+                used += WeaponMountSlotUse(vehicle, mount);
             }
         }
         return total - used;
