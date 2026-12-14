@@ -181,6 +181,64 @@ public sealed class CharacterFile
         }
     }
 
+    public CharacterNode FindGuid(string guid)
+    {
+        if (_character == null || string.IsNullOrEmpty(guid))
+            return null;
+        foreach (XElement id in _character.Descendants("guid"))
+        {
+            if (id.Value == guid && id.Parent != null)
+                return new CharacterNode(id.Parent);
+        }
+        return null;
+    }
+
+    public CharacterNode AddFocusGear(string id, string name, string category, int rating, int maxRating, string cost, string extra, string source, string page)
+    {
+        if (_character == null)
+            return null;
+        XElement container = _character.Element("gears");
+        if (container == null)
+            _character.Add(container = new XElement("gears"));
+        string gearId = Guid.NewGuid().ToString("D");
+        XElement gear = new XElement("gear",
+            new XElement("sourceid", id ?? string.Empty),
+            new XElement("guid", gearId),
+            new XElement("name", name ?? string.Empty),
+            new XElement("category", category ?? string.Empty),
+            new XElement("capacity"),
+            new XElement("armorcapacity"),
+            new XElement("minrating"),
+            new XElement("maxrating", maxRating > 0 ? maxRating.ToString() : string.Empty),
+            new XElement("rating", rating.ToString()),
+            new XElement("qty", "1"),
+            new XElement("avail"),
+            new XElement("cost", cost ?? string.Empty),
+            new XElement("weight"),
+            new XElement("extra", extra ?? string.Empty),
+            new XElement("bonded", "True"),
+            new XElement("equipped", "True"),
+            new XElement("wirelesson", "True"),
+            new XElement("stolen", "False"),
+            new XElement("bonus"),
+            new XElement("wirelessbonus"),
+            new XElement("source", source ?? string.Empty),
+            new XElement("page", page ?? string.Empty),
+            new XElement("children"),
+            new XElement("location"),
+            new XElement("notes"),
+            new XElement("notesColor", "Black"),
+            new XElement("discountedcost", "False"));
+        container.Add(gear);
+        XElement foci = _character.Element("foci");
+        if (foci == null)
+            _character.Add(foci = new XElement("foci"));
+        foci.Add(new XElement("focus",
+            new XElement("guid", Guid.NewGuid().ToString("D")),
+            new XElement("gearid", gearId)));
+        return new CharacterNode(gear);
+    }
+
     public string NameOf(string guid)
     {
         if (_character == null || string.IsNullOrEmpty(guid))

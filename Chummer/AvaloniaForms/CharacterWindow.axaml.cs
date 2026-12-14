@@ -318,19 +318,7 @@ public partial class CharacterWindow : Window
         }
         this.FindControl<TextBlock>("MentorLine").Text = mentors.Length == 0 ? string.Empty : "Mentor Spirit  " + mentors;
         ShowSpirits(character, SpendKarma);
-        List<string> foci = new List<string>();
-        foreach (CharacterNode focus in character.Foci)
-        {
-            string name = character.NameOf(focus.Field("gearid"));
-            foci.Add(name.Length == 0 ? "Focus" : name);
-        }
-        foreach (CharacterNode stack in character.StackedFoci)
-        {
-            foci.Add("Stacked");
-            foreach (CharacterNode gear in stack.Children("gears", "gear"))
-                AddGear(foci, gear, "    ");
-        }
-        List(this, "FocusList").ItemsSource = foci;
+        ShowFoci(character, SpendKarma, RefreshFooter);
         ShowPowers(character);
         List(this, "ComplexFormList").ItemsSource = Lines(character.ComplexForms, "target", "duration", "fv");
         List(this, "CritterPowerList").ItemsSource = Lines(character.CritterPowers, "extra");
@@ -2496,6 +2484,480 @@ public partial class CharacterWindow : Window
 
     private static List<PowerInfo> _powerData;
     private static Dictionary<string, string> _skillCategories;
+
+    private sealed class FocusInfo
+    {
+        public string Id = string.Empty;
+        public string Name = string.Empty;
+        public string Category = string.Empty;
+        public string Source = string.Empty;
+        public string Page = string.Empty;
+        public int MaxRating;
+        public string Cost = string.Empty;
+        public bool Tradition;
+        public bool Power;
+        public bool SpiritCategory;
+    }
+
+    private sealed class FocusRow
+    {
+        public string Text = string.Empty;
+        public CharacterNode Focus;
+        public CharacterNode Gear;
+    }
+
+    private static List<FocusInfo> _focusData;
+
+    private void ShowFoci(CharacterFile character, Action<int> spendKarma, Action refreshFooter)
+    {
+        ListBox list = this.FindControl<ListBox>("FocusList");
+        list.ItemTemplate = new FuncDataTemplate<FocusRow>((item, _) =>
+        {
+            if (item == null)
+                return new Panel();
+            if (item.Gear == null)
+                return new TextBlock { Text = item.Text, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+            CharacterNode gear = item.Gear;
+            CharacterNode focus = item.Focus;
+            int rating = Count(gear.Field("rating"));
+            int max = Count(gear.Field("maxrating"));
+            if (max < rating)
+                max = Math.Max(rating, 18);
+            bool rated = max > 0;
+            Grid grid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse(rated ? "*,Auto,72" : "*,72") };
+            AddCell(grid, new TextBlock { Text = FocusLabel(gear), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap }, 0);
+            if (rated)
+            {
+                TextBlock forceText = new TextBlock { Text = rating.ToString(), FontWeight = FontWeight.Bold, VerticalAlignment = VerticalAlignment.Center, MinWidth = 20 };
+                NumericUpDown force = new NumericUpDown
+                {
+                    Minimum = 1,
+                    Maximum = max,
+                    Value = Math.Max(rating, 1),
+                    Increment = 1,
+                    FormatString = "0",
+                    MinWidth = 88,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                force.ValueChanged += async (_, __) =>
+                {
+                    if (!force.Value.HasValue)
+                        return;
+                    int next = (int)force.Value.Value;
+                    int current = Count(gear.Field("rating"));
+                    if (next == current)
+                        return;
+                    if (next > current && FocusForce(character) - current + next > FocusForceCap(character))
+                    {
+                        force.Value = current;
+                        await Tell("The total Force of bonded foci cannot exceed five times Magic.");
+                        return;
+                    }
+                    forceText.Text = next.ToString();
+                    spendKarma(FocusKarma(gear.Field("name"), next) - FocusKarma(gear.Field("name"), current));
+                    SpendNuyen(character, FocusNuyen(gear.Field("cost"), current) - FocusNuyen(gear.Field("cost"), next), refreshFooter);
+                    gear.SetField("rating", next.ToString());
+                    refreshFooter();
+                };
+                AddCell(grid, RatingReadout(forceText, force), 1);
+            }
+            Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
+            remove.Click += (_, __) =>
+            {
+                int current = Count(gear.Field("rating"));
+                spendKarma(-FocusKarma(gear.Field("name"), current));
+                SpendNuyen(character, FocusNuyen(gear.Field("cost"), current), refreshFooter);
+                if (gear.Element.Parent != null)
+                    gear.Element.Remove();
+                if (focus != null && focus.Element.Parent != null)
+                    focus.Element.Remove();
+                BindFoci(list, character);
+            };
+            AddCell(grid, remove, rated ? 2 : 1);
+            return grid;
+        });
+        BindFoci(list, character);
+        this.FindControl<Button>("AddFocus").Click += async (_, __) =>
+        {
+            int cap = FocusMagic(character);
+            if (FocusCount(character) >= cap)
+            {
+                await Tell("Bonded foci cannot exceed Magic.");
+                return;
+            }
+            LoadFoci();
+            List<CatalogItem> choices = new List<CatalogItem>();
+            foreach (FocusInfo info in _focusData)
+            {
+                string family = FocusFamily(info);
+                bool listed = false;
+                foreach (CatalogItem existing in choices)
+                {
+                    if (existing.Name == family)
+                    {
+                        listed = true;
+                        break;
+                    }
+                }
+                if (!listed)
+                    choices.Add(new CatalogItem { Name = family, Source = info.Source, Page = info.Page });
+            }
+            choices.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.CurrentCultureIgnoreCase));
+            CatalogItem chosen = await AskCatalog("Focus", choices);
+            if (chosen == null)
+                return;
+            List<FocusInfo> variants = new List<FocusInfo>();
+            foreach (FocusInfo info in _focusData)
+            {
+                if (FocusFamily(info) == chosen.Name)
+                    variants.Add(info);
+            }
+            FocusInfo selected = variants.Count == 1 ? variants[0] : null;
+            if (selected == null)
+            {
+                List<CatalogItem> subtypes = new List<CatalogItem>();
+                foreach (FocusInfo info in variants)
+                    subtypes.Add(new CatalogItem { Id = info.Id, Name = FocusSubtype(info), Source = info.Source, Page = info.Page });
+                subtypes.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.CurrentCultureIgnoreCase));
+                CatalogItem subtype = await AskCatalog("Subtype", subtypes);
+                if (subtype == null)
+                    return;
+                foreach (FocusInfo info in variants)
+                {
+                    if (info.Id == subtype.Id)
+                    {
+                        selected = info;
+                        break;
+                    }
+                }
+            }
+            if (selected == null)
+                return;
+            int rating = 1;
+            if (selected.MaxRating > 0)
+            {
+                int? force = await AskForce(selected.MaxRating);
+                if (!force.HasValue)
+                    return;
+                rating = force.Value;
+            }
+            if (FocusForce(character) + rating > FocusForceCap(character))
+            {
+                await Tell("The total Force of bonded foci cannot exceed five times Magic.");
+                return;
+            }
+            string extra = string.Empty;
+            if (selected.Power)
+            {
+                LoadPowers();
+                List<CatalogItem> powers = new List<CatalogItem>();
+                foreach (PowerInfo power in _powerData)
+                    powers.Add(new CatalogItem { Id = power.Id, Name = power.Name });
+                powers.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.CurrentCultureIgnoreCase));
+                CatalogItem powerChoice = await AskCatalog("Power", powers);
+                if (powerChoice == null)
+                    return;
+                extra = powerChoice.Name;
+            }
+            else if (selected.SpiritCategory)
+            {
+                CatalogItem category = await AskCatalog("Spirit", SpiritCategories());
+                if (category == null)
+                    return;
+                extra = category.Name;
+            }
+            else if (selected.Tradition && character.Tradition != null)
+                extra = character.Tradition.Field("name");
+            character.AddFocusGear(selected.Id, selected.Name, selected.Category, rating, selected.MaxRating, selected.Cost, extra, selected.Source, selected.Page);
+            spendKarma(FocusKarma(selected.Name, rating));
+            SpendNuyen(character, -FocusNuyen(selected.Cost, rating), refreshFooter);
+            BindFoci(list, character);
+        };
+    }
+
+    private static void BindFoci(ListBox list, CharacterFile character)
+    {
+        AvaloniaList<FocusRow> items = new AvaloniaList<FocusRow>();
+        foreach (CharacterNode focus in character.Foci)
+        {
+            CharacterNode gear = character.FindGuid(focus.Field("gearid"));
+            if (gear == null)
+                items.Add(new FocusRow { Text = "Focus" });
+            else
+                items.Add(new FocusRow { Focus = focus, Gear = gear });
+        }
+        foreach (CharacterNode stack in character.StackedFoci)
+        {
+            items.Add(new FocusRow { Text = "Stacked" });
+            List<string> lines = new List<string>();
+            foreach (CharacterNode gear in stack.Children("gears", "gear"))
+                AddGear(lines, gear, "    ");
+            foreach (string line in lines)
+                items.Add(new FocusRow { Text = line });
+        }
+        list.ItemsSource = items;
+    }
+
+    private static bool SpellFocus(string name)
+    {
+        return name.StartsWith("Spellcasting Focus", StringComparison.Ordinal)
+            || name.StartsWith("Sustaining Focus", StringComparison.Ordinal)
+            || name.StartsWith("Counterspelling Focus", StringComparison.Ordinal)
+            || name.StartsWith("Ritual Spellcasting Focus", StringComparison.Ordinal);
+    }
+
+    private static string FocusFamily(FocusInfo info)
+    {
+        if (SpellFocus(info.Name))
+            return "Spell Focus";
+        int comma = info.Name.IndexOf(',');
+        if (comma > 0)
+            return info.Name.Substring(0, comma);
+        return info.Name;
+    }
+
+    private static string FocusSubtype(FocusInfo info)
+    {
+        if (SpellFocus(info.Name))
+            return info.Name.Replace(" Focus", string.Empty);
+        int comma = info.Name.IndexOf(',');
+        if (comma > 0 && comma + 1 < info.Name.Length)
+            return info.Name.Substring(comma + 1).Trim();
+        return info.Name;
+    }
+
+    private static string FocusLabel(CharacterNode gear)
+    {
+        string name = gear.Field("name");
+        string extra = gear.Field("extra");
+        if (extra.Length == 0)
+            return name;
+        return name + " (" + extra + ")";
+    }
+
+    private static int FocusMagic(CharacterFile character)
+    {
+        int magic = AttributeTotal(character, "MAG");
+        if (magic > 0)
+            return magic;
+        return AttributeTotal(character, "MAGAdept");
+    }
+
+    private static int FocusForceCap(CharacterFile character)
+    {
+        return FocusMagic(character) * 5;
+    }
+
+    private static int FocusCount(CharacterFile character)
+    {
+        int count = 0;
+        foreach (CharacterNode focus in character.Foci)
+            count++;
+        foreach (CharacterNode stack in character.StackedFoci)
+        {
+            if (stack.Field("bonded") == "True")
+                count++;
+        }
+        return count;
+    }
+
+    private static int FocusForce(CharacterFile character)
+    {
+        int total = 0;
+        foreach (CharacterNode focus in character.Foci)
+        {
+            CharacterNode gear = character.FindGuid(focus.Field("gearid"));
+            if (gear != null)
+                total += Count(gear.Field("rating"));
+        }
+        foreach (CharacterNode stack in character.StackedFoci)
+        {
+            if (stack.Field("bonded") != "True")
+                continue;
+            CharacterNode gear = character.FindGuid(stack.Field("gearid"));
+            if (gear != null)
+                total += Count(gear.Field("rating"));
+        }
+        return total;
+    }
+
+    private static int FocusKarma(string name, int rating)
+    {
+        int extra = 0;
+        if (name.EndsWith(", Individualized, Complete", StringComparison.Ordinal))
+        {
+            extra = -2;
+            name = name.Replace(", Individualized, Complete", string.Empty);
+        }
+        else if (name.EndsWith(", Individualized, Partial", StringComparison.Ordinal))
+        {
+            extra = -1;
+            name = name.Replace(", Individualized, Partial", string.Empty);
+        }
+        int paren = name.IndexOf('(');
+        if (paren > 0)
+            name = name.Substring(0, paren - 1);
+        int comma = name.IndexOf(',');
+        if (comma > 0)
+            name = name.Substring(0, comma);
+        int multiplier = 1;
+        switch (name)
+        {
+            case "Qi Focus":
+                multiplier = 2;
+                break;
+            case "Sustaining Focus":
+            case "Counterspelling Focus":
+            case "Banishing Focus":
+            case "Binding Focus":
+            case "Spellcasting Focus":
+            case "Ritual Spellcasting Focus":
+            case "Summoning Focus":
+                multiplier = 2;
+                break;
+            case "Weapon Focus":
+            case "Alchemical Focus":
+            case "Centering Focus":
+            case "Masking Focus":
+            case "Disenchanting Focus":
+            case "Spell Shaping Focus":
+            case "Flexible Signature Focus":
+                multiplier = 3;
+                break;
+            case "Power Focus":
+                multiplier = 6;
+                break;
+        }
+        decimal amount = rating * multiplier + extra;
+        return (int)(amount >= 0 ? decimal.Ceiling(amount) : decimal.Floor(amount));
+    }
+
+    private static decimal FocusNuyen(string formula, int rating)
+    {
+        if (string.IsNullOrWhiteSpace(formula))
+            return 0;
+        string text = formula.Trim();
+        if (DecimalOf(text) != 0 || text == "0")
+            return DecimalOf(text);
+        string ratingText = rating.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (text.StartsWith("Rating *", StringComparison.Ordinal))
+            return rating * DecimalOf(text.Substring("Rating *".Length));
+        if (text.EndsWith("* Rating", StringComparison.Ordinal))
+            return rating * DecimalOf(text.Substring(0, text.Length - "* Rating".Length));
+        return DecimalOf(text.Replace("Rating", ratingText));
+    }
+
+    private static void SpendNuyen(CharacterFile character, decimal delta, Action refreshFooter)
+    {
+        if (delta == 0)
+            return;
+        decimal nuyen = DecimalOf(character.Nuyen) + delta;
+        character.SetField("nuyen", PointText(nuyen));
+        if (refreshFooter != null)
+            refreshFooter();
+    }
+
+    private async Task<int?> AskForce(int maximum)
+    {
+        Window dialog = new Window
+        {
+            Title = "Force",
+            Width = 280,
+            Height = 160,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            CanResize = false
+        };
+        NumericUpDown force = new NumericUpDown { Minimum = 1, Maximum = maximum, Value = 1, Increment = 1, FormatString = "0", MinWidth = 88 };
+        Button add = new Button { Content = "Add", MinWidth = 72 };
+        Button cancel = new Button { Content = "Cancel", MinWidth = 72 };
+        add.Click += (_, __) => dialog.Close(true);
+        cancel.Click += (_, __) => dialog.Close(false);
+        StackPanel buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(add);
+        StackPanel panel = new StackPanel { Margin = new Thickness(12), Spacing = 12 };
+        StackPanel line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        line.Children.Add(new TextBlock { Text = "Force", VerticalAlignment = VerticalAlignment.Center });
+        line.Children.Add(new TextBlock { Text = "1", FontWeight = FontWeight.Bold, VerticalAlignment = VerticalAlignment.Center, MinWidth = 20 });
+        TextBlock shown = (TextBlock)line.Children[1];
+        force.ValueChanged += (_, __) =>
+        {
+            if (force.Value.HasValue)
+                shown.Text = ((int)force.Value.Value).ToString();
+        };
+        line.Children.Add(force);
+        panel.Children.Add(line);
+        panel.Children.Add(buttons);
+        dialog.Content = panel;
+        object result = await dialog.ShowDialog<object>(this);
+        if (!(result is bool accepted) || !accepted || !force.Value.HasValue)
+            return null;
+        return (int)force.Value.Value;
+    }
+
+    private static List<CatalogItem> SpiritCategories()
+    {
+        List<CatalogItem> items = new List<CatalogItem>();
+        string path = DataFilePath("strings.xml");
+        if (path.Length == 0)
+            return items;
+        XElement categories = XDocument.Load(path).Root?.Element("spiritcategories");
+        if (categories == null)
+            return items;
+        foreach (XElement category in categories.Elements("category"))
+        {
+            string name = category.Value == null ? string.Empty : category.Value.Trim();
+            if (name.Length > 0)
+                items.Add(new CatalogItem { Name = name });
+        }
+        return items;
+    }
+
+    private static void LoadFoci()
+    {
+        if (_focusData != null)
+            return;
+        _focusData = new List<FocusInfo>();
+        string path = DataFilePath("gear.xml");
+        if (path.Length == 0)
+            return;
+        XElement gears = XDocument.Load(path).Root?.Element("gears");
+        if (gears == null)
+            return;
+        foreach (XElement gear in gears.Elements("gear"))
+        {
+            string category = gear.Element("category")?.Value ?? string.Empty;
+            if (category != "Foci" && category != "Metamagic Foci")
+                continue;
+            string name = gear.Element("name")?.Value ?? string.Empty;
+            if (name.Length == 0)
+                continue;
+            FocusInfo info = new FocusInfo
+            {
+                Id = gear.Element("id")?.Value ?? string.Empty,
+                Name = name,
+                Category = category,
+                Source = gear.Element("source")?.Value ?? string.Empty,
+                Page = gear.Element("page")?.Value ?? string.Empty,
+                MaxRating = Count(gear.Element("rating")?.Value),
+                Cost = gear.Element("cost")?.Value ?? string.Empty
+            };
+            XElement bonus = gear.Element("bonus");
+            if (bonus != null)
+            {
+                foreach (XElement node in bonus.DescendantsAndSelf())
+                {
+                    if (node.Name.LocalName == "selectpower")
+                        info.Power = true;
+                    else if (node.Name.LocalName == "selecttext" && (node.Attribute("xpath")?.Value ?? string.Empty).Contains("spiritcategories"))
+                        info.SpiritCategory = true;
+                    else if (node.Name.LocalName == "selecttradition")
+                        info.Tradition = true;
+                }
+            }
+            _focusData.Add(info);
+        }
+    }
 
     private void ShowPowers(CharacterFile character)
     {
