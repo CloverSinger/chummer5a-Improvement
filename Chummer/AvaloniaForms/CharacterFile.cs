@@ -516,6 +516,43 @@ public sealed class CharacterFile
         return new CharacterNode(item);
     }
 
+    public CharacterNode AddVehicleWeapon(CharacterNode vehicle, string parentId, string id, string name, string category, string type, string damage, string ap, string mode, string ammo, string accuracy, string reach, string avail, int rating, string maxRating, string extra, string source, string page)
+    {
+        if (vehicle == null || vehicle.Element == null)
+            return null;
+        XElement weapons = vehicle.Element.Element("weapons");
+        if (weapons == null)
+            vehicle.Element.Add(weapons = new XElement("weapons"));
+        XElement item = new XElement("weapon",
+            new XElement("sourceid", id ?? string.Empty),
+            new XElement("guid", Guid.NewGuid().ToString("D")),
+            new XElement("name", name ?? string.Empty),
+            new XElement("category", category ?? string.Empty),
+            new XElement("type", type ?? string.Empty),
+            new XElement("damage", damage ?? string.Empty),
+            new XElement("ap", ap ?? string.Empty),
+            new XElement("mode", mode ?? string.Empty),
+            new XElement("ammo", ammo ?? string.Empty),
+            new XElement("accuracy", accuracy ?? string.Empty),
+            new XElement("reach", reach ?? string.Empty),
+            new XElement("avail", avail ?? string.Empty),
+            new XElement("cost", "0"),
+            new XElement("rating", rating.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new XElement("maxrating", maxRating ?? string.Empty),
+            new XElement("extra", extra ?? string.Empty),
+            new XElement("source", source ?? string.Empty),
+            new XElement("page", page ?? string.Empty),
+            new XElement("parentid", parentId ?? string.Empty),
+            new XElement("included", "False"),
+            new XElement("equipped", "True"),
+            new XElement("stolen", "False"),
+            new XElement("accessories"),
+            new XElement("notes"),
+            new XElement("notesColor", "Black"));
+        weapons.Add(item);
+        return new CharacterNode(item);
+    }
+
     public CharacterNode AddWeaponAccessory(CharacterNode weapon, string id, string name, string mount, string extraMount, string addMount, string rc, string maxRating, int rating, string conceal, string avail, string cost, string accuracy, string source, string page)
     {
         if (weapon == null || weapon.Element == null)
@@ -998,6 +1035,66 @@ public sealed class CharacterFile
             new XElement("source", source ?? string.Empty),
             new XElement("page", page ?? string.Empty),
             new XElement("parentid"),
+            new XElement("hasmodularmount", mounts ?? string.Empty),
+            new XElement("plugsintomodularmount", plugs ?? string.Empty),
+            new XElement("blocksmounts", blocks ?? string.Empty),
+            new XElement("forced", forced ?? string.Empty),
+            new XElement("rating", rating.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new XElement("minrating", minRating ?? string.Empty),
+            new XElement("maxrating", maxRating ?? string.Empty),
+            new XElement("ratinglabel", ratingLabel ?? string.Empty),
+            new XElement("subsystems", subsystems ?? string.Empty),
+            new XElement("wirelesson", "False"),
+            new XElement("grade", grade ?? string.Empty),
+            new XElement("location"),
+            new XElement("extra", extra ?? string.Empty),
+            new XElement("suite", "False"),
+            new XElement("stolen", "False"),
+            new XElement("essdiscount", "0"),
+            new XElement("extraessadditivemultiplier", "0"),
+            new XElement("extraessmultiplicativemultiplier", "1"),
+            new XElement("forcegrade", forceGrade ?? string.Empty),
+            new XElement("bonus"),
+            new XElement("pairbonus"),
+            new XElement("wirelessbonus"),
+            new XElement("wirelesspairbonus"),
+            new XElement("improvementsource", improvementSource ?? "Cyberware"),
+            new XElement("pairinclude", new XElement("name", name ?? string.Empty)),
+            new XElement("wirelesspairinclude"),
+            new XElement("notes"),
+            new XElement("notesColor", "Black"),
+            new XElement("discountedcost", "False"),
+            new XElement("addtoparentess", addToParentEss ? "True" : "False"),
+            new XElement("addtoparentcapacity", addToParentCapacity ? "True" : "False"),
+            new XElement("isgeneware", geneware ? "True" : "False"),
+            new XElement("devicerating", deviceRating ?? string.Empty));
+        container.Add(ware);
+        return new CharacterNode(ware);
+    }
+
+    public CharacterNode AddCyberwareChild(CharacterNode parent, string id, string name, string category, string ess, string capacity, string avail, string cost, string weight, string source, string page, string mounts, string plugs, string blocks, string forced, int rating, string minRating, string maxRating, string ratingLabel, string subsystems, string grade, string extra, string forceGrade, bool addToParentEss, bool addToParentCapacity, bool geneware, string deviceRating, string improvementSource)
+    {
+        if (parent == null || parent.Element == null)
+            return null;
+        XElement container = parent.Element.Element("children");
+        if (container == null)
+            parent.Element.Add(container = new XElement("children"));
+        XElement ware = new XElement("cyberware",
+            new XElement("sourceid", id ?? string.Empty),
+            new XElement("guid", Guid.NewGuid().ToString("D")),
+            new XElement("name", name ?? string.Empty),
+            new XElement("category", category ?? string.Empty),
+            new XElement("limbslot"),
+            new XElement("limbslotcount"),
+            new XElement("inheritattributes", "False"),
+            new XElement("ess", ess ?? string.Empty),
+            new XElement("capacity", capacity ?? string.Empty),
+            new XElement("avail", avail ?? string.Empty),
+            new XElement("cost", cost ?? string.Empty),
+            new XElement("weight", weight ?? string.Empty),
+            new XElement("source", source ?? string.Empty),
+            new XElement("page", page ?? string.Empty),
+            new XElement("parentid", parent.Field("guid")),
             new XElement("hasmodularmount", mounts ?? string.Empty),
             new XElement("plugsintomodularmount", plugs ?? string.Empty),
             new XElement("blocksmounts", blocks ?? string.Empty),
