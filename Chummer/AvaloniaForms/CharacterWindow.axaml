@@ -142,7 +142,10 @@
         </DockPanel>
       </TabItem>
       <TabItem Header="Cyberware">
-        <ListBox x:Name="CyberwareList"/>
+        <DockPanel>
+          <Button x:Name="AddCyberware" DockPanel.Dock="Top" Content="Add Cyberware" HorizontalAlignment="Left" Margin="0,0,0,8"/>
+          <ListBox x:Name="CyberwareList"/>
+        </DockPanel>
       </TabItem>
       <TabItem Header="Street Gear">
         <TabControl>
