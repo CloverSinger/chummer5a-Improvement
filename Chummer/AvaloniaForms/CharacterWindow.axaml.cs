@@ -50,7 +50,7 @@ public partial class CharacterWindow : Window
                 "    Primary Arm " + character.PrimaryArm +
                 (character.GroupName.Length == 0 ? string.Empty : "    Group " + character.GroupName) +
                 (character.Tradition == null ? string.Empty : "    Tradition " + character.Tradition.Field("name") + " " + character.Tradition.Field("drain")) + "\n" +
-                "Walk " + character.Walk + "    Run " + character.Run + "    Sprint " + character.Sprint + "    Initiative Dice " + character.InitiativeDice + "\n" +
+                "Walk " + character.Walk + "    Run " + character.Run + "    Sprint " + character.Sprint + "    Initiative " + InitiativeText(character) + "\n" +
                 "Physical " + character.PhysicalCMFilled + "/" + character.PhysicalCM + "    Stun " + character.StunCMFilled + "/" + character.StunCM + "\n" +
                 Roles(character) + "\n" +
                 Priorities(character);
@@ -126,14 +126,22 @@ public partial class CharacterWindow : Window
                 Count(character.PhysicalCM),
                 Count(character.PhysicalCMOverflow),
                 Count(character.PhysicalCMFilled),
-                filled => character.SetField("physicalcmfilled", filled.ToString()));
+                filled =>
+                {
+                    character.SetField("physicalcmfilled", filled.ToString());
+                    RefreshFooter();
+                });
             FillMonitor(
                 this.FindControl<WrapPanel>("StunCM"),
                 this.FindControl<TextBlock>("StunCMLabel"),
                 Count(character.StunCM),
                 0,
                 Count(character.StunCMFilled),
-                filled => character.SetField("stuncmfilled", filled.ToString()));
+                filled =>
+                {
+                    character.SetField("stuncmfilled", filled.ToString());
+                    RefreshFooter();
+                });
         }
         else
             this.FindControl<StackPanel>("ConditionTracks").IsVisible = false;
@@ -323,7 +331,7 @@ public partial class CharacterWindow : Window
         this.FindControl<TextBlock>("MentorLine").Text = mentors.Length == 0 ? string.Empty : "Mentor Spirit  " + mentors;
         ShowSpirits(character, SpendKarma);
         ShowFoci(character, SpendKarma, RefreshFooter);
-        ShowPowers(character);
+        ShowPowers(character, RefreshFooter);
         ShowComplexForms(character, SpendKarma);
         ShowAIPrograms(character, SpendKarma);
         List(this, "CritterPowerList").ItemsSource = Lines(character.CritterPowers, "extra");
@@ -2421,6 +2429,300 @@ public partial class CharacterWindow : Window
         return (value - parityA + parityA * parityB * divisor) / divisor;
     }
 
+    private static string InitiativeText(CharacterFile character)
+    {
+        int score = AttributeTotal(character, "REA") + AttributeTotal(character, "INT") + WoundModifier(character);
+        if (score < 0)
+            score = 0;
+        return score + " + " + InitiativeDiceCount(character) + "d6";
+    }
+
+    private sealed class DiceGrant
+    {
+        public string Unique = string.Empty;
+        public string Formula = string.Empty;
+        public bool Add;
+    }
+
+    private sealed class DiceSource
+    {
+        public List<DiceGrant> Normal = new List<DiceGrant>();
+        public List<DiceGrant> Wireless = new List<DiceGrant>();
+    }
+
+    private struct DiceBonus
+    {
+        public string Unique;
+        public decimal Value;
+    }
+
+    private static Dictionary<string, DiceSource> _diceById;
+    private static Dictionary<string, DiceSource> _diceByName;
+    private static readonly string[] CyberwareKinds = { "Cyberware", "Bioware" };
+    private static readonly string[] BiowareKinds = { "Bioware", "Cyberware" };
+    private static readonly string[] PowerKinds = { "Power" };
+    private static readonly string[] QualityKinds = { "Quality" };
+    private static readonly string[] CritterKinds = { "CritterPower" };
+    private static readonly string[] MetamagicKinds = { "Metamagic", "Echo" };
+
+    private static int InitiativeDiceCount(CharacterFile character)
+    {
+        int dice = Count(character.InitiativeDice);
+        if (dice < 1)
+            dice = 1;
+        List<DiceBonus> passes = new List<DiceBonus>();
+        List<DiceBonus> adds = new List<DiceBonus>();
+        HashSet<string> covered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (CharacterNode ware in character.Cyberwares)
+        {
+            string[] kinds = ware.Field("improvementsource") == "Bioware" ? BiowareKinds : CyberwareKinds;
+            AddOwnedDice(ware, kinds, passes, adds, covered, true);
+        }
+        foreach (CharacterNode power in character.Powers)
+            AddOwnedDice(power, PowerKinds, passes, adds, covered, false);
+        foreach (CharacterNode quality in character.Qualities)
+            AddOwnedDice(quality, QualityKinds, passes, adds, covered, false);
+        foreach (CharacterNode power in character.CritterPowers)
+            AddOwnedDice(power, CritterKinds, passes, adds, covered, false);
+        foreach (CharacterNode metamagic in character.Metamagics)
+            AddOwnedDice(metamagic, MetamagicKinds, passes, adds, covered, false);
+        foreach (CharacterNode improvement in character.Improvements)
+        {
+            string type = improvement.Field("improvementttype");
+            bool add = type == "InitiativeDiceAdd";
+            if (!add && type != "InitiativeDice")
+                continue;
+            string enabled = improvement.Field("enabled");
+            if (enabled == "0" || string.Equals(enabled, "False", StringComparison.OrdinalIgnoreCase))
+                continue;
+            string source = improvement.Field("sourcename");
+            if (source.Length > 0)
+            {
+                if (covered.Contains(source))
+                    continue;
+                if (character.FindGuid(source) == null)
+                    continue;
+            }
+            decimal value = DecimalOf(improvement.Field("val"));
+            if (value == 0)
+                continue;
+            (add ? adds : passes).Add(new DiceBonus { Unique = improvement.Field("unique"), Value = value });
+        }
+        dice += (int)decimal.Round(FoldDice(passes), 0, MidpointRounding.AwayFromZero);
+        dice += (int)decimal.Round(FoldDice(adds), 0, MidpointRounding.AwayFromZero);
+        if (dice > 5)
+            dice = 5;
+        if (dice < 1)
+            dice = 1;
+        return dice;
+    }
+
+    private static void AddOwnedDice(CharacterNode item, string[] kinds, List<DiceBonus> passes, List<DiceBonus> adds, HashSet<string> covered, bool children)
+    {
+        string guid = item.Field("guid");
+        if (guid.Length == 0 || !covered.Contains(guid))
+        {
+            DiceSource source = DiceCatalog(item, kinds);
+            if (source != null)
+            {
+                List<DiceGrant> grants = item.Field("wirelesson") == "True" && source.Wireless.Count > 0 ? source.Wireless : source.Normal;
+                int rating = Count(item.Field("rating"));
+                if (rating < 1)
+                    rating = 1;
+                bool any = false;
+                foreach (DiceGrant grant in grants)
+                {
+                    decimal value = CyberwareFormula(grant.Formula, rating);
+                    if (value == 0)
+                        continue;
+                    (grant.Add ? adds : passes).Add(new DiceBonus { Unique = grant.Unique, Value = value });
+                    any = true;
+                }
+                if (any && guid.Length > 0)
+                    covered.Add(guid);
+            }
+        }
+        if (!children)
+            return;
+        string[] childKinds = item.Field("improvementsource") == "Bioware" ? BiowareKinds : CyberwareKinds;
+        foreach (CharacterNode child in item.Children("children", "cyberware"))
+        {
+            string[] next = child.Field("improvementsource") == "Bioware" ? BiowareKinds : childKinds;
+            AddOwnedDice(child, next, passes, adds, covered, true);
+        }
+    }
+
+    private static decimal FoldDice(List<DiceBonus> bonuses)
+    {
+        decimal baseline = 0;
+        decimal max0 = decimal.MinValue;
+        bool has0 = false;
+        decimal sumNeg = 0;
+        decimal maxNeg = decimal.MinValue;
+        bool hasNeg = false;
+        decimal sum1 = 0;
+        bool has1 = false;
+        Dictionary<string, decimal> otherMax = new Dictionary<string, decimal>();
+        foreach (DiceBonus bonus in bonuses)
+        {
+            if (bonus.Unique.Length == 0)
+            {
+                baseline += bonus.Value;
+                continue;
+            }
+            if (bonus.Unique == "precedence0")
+            {
+                has0 = true;
+                if (bonus.Value > max0)
+                    max0 = bonus.Value;
+            }
+            else if (bonus.Unique == "precedence-1")
+            {
+                hasNeg = true;
+                sumNeg += bonus.Value;
+                if (bonus.Value > maxNeg)
+                    maxNeg = bonus.Value;
+            }
+            else if (bonus.Unique == "precedence1")
+            {
+                has1 = true;
+                sum1 += bonus.Value;
+            }
+            else if (!otherMax.TryGetValue(bonus.Unique, out decimal current) || bonus.Value > current)
+                otherMax[bonus.Unique] = bonus.Value;
+        }
+        decimal result = baseline;
+        if (has0)
+        {
+            decimal candidate = max0 + sumNeg;
+            if (candidate > result)
+                result = candidate;
+        }
+        else if (has1)
+        {
+            decimal candidate = sum1 + sumNeg;
+            if (candidate > result)
+                result = candidate;
+        }
+        else
+        {
+            foreach (decimal value in otherMax.Values)
+                result += value;
+            if (hasNeg)
+                result += maxNeg;
+        }
+        return result;
+    }
+
+    private static DiceSource DiceCatalog(CharacterNode item, string[] kinds)
+    {
+        if (_diceById == null)
+            LoadDiceCatalog();
+        string id = item.Field("sourceid");
+        if (id.Length > 0 && _diceById.TryGetValue(id, out DiceSource byId))
+            return byId;
+        string name = item.Field("name");
+        if (name.Length == 0)
+            return null;
+        foreach (string kind in kinds)
+        {
+            if (_diceByName.TryGetValue(kind + "\0" + name, out DiceSource byName))
+                return byName;
+        }
+        return null;
+    }
+
+    private static void LoadDiceCatalog()
+    {
+        _diceById = new Dictionary<string, DiceSource>(StringComparer.OrdinalIgnoreCase);
+        _diceByName = new Dictionary<string, DiceSource>(StringComparer.OrdinalIgnoreCase);
+        ReadDiceFile("cyberware.xml", "cyberwares", "cyberware", "Cyberware");
+        ReadDiceFile("bioware.xml", "biowares", "bioware", "Bioware");
+        ReadDiceFile("powers.xml", "powers", "power", "Power");
+        ReadDiceFile("qualities.xml", "qualities", "quality", "Quality");
+        ReadDiceFile("critterpowers.xml", "powers", "power", "CritterPower");
+        ReadDiceFile("metamagic.xml", "metamagics", "metamagic", "Metamagic");
+        ReadDiceFile("echoes.xml", "echoes", "echo", "Echo");
+    }
+
+    private static void ReadDiceFile(string file, string container, string itemName, string kind)
+    {
+        string path = DataFilePath(file);
+        if (path.Length == 0)
+            return;
+        XElement root;
+        try
+        {
+            root = XDocument.Load(path).Root?.Element(container);
+        }
+        catch (System.Xml.XmlException)
+        {
+            return;
+        }
+        catch (IOException)
+        {
+            return;
+        }
+        if (root == null)
+            return;
+        foreach (XElement item in root.Elements(itemName))
+        {
+            List<DiceGrant> normal = DiceGrantsIn(item.Element("bonus"));
+            List<DiceGrant> wireless = DiceGrantsIn(item.Element("wirelessbonus"));
+            if (wireless.Count == 0)
+                wireless = DiceGrantsIn(item.Element("wirelesspairbonus"));
+            if (normal.Count == 0 && wireless.Count == 0)
+                continue;
+            DiceSource source = new DiceSource { Normal = normal, Wireless = wireless };
+            string id = item.Element("id")?.Value?.Trim() ?? string.Empty;
+            if (id.Length > 0)
+                _diceById[id] = source;
+            string name = item.Element("name")?.Value?.Trim() ?? string.Empty;
+            if (name.Length > 0)
+                _diceByName[kind + "\0" + name] = source;
+        }
+    }
+
+    private static List<DiceGrant> DiceGrantsIn(XElement bonus)
+    {
+        List<DiceGrant> grants = new List<DiceGrant>();
+        if (bonus == null)
+            return grants;
+        foreach (XElement child in bonus.Elements())
+        {
+            string name = child.Name.LocalName;
+            bool add = name == "initiativediceadd" || name == "initiativepassadd";
+            if (!add && name != "initiativedice" && name != "initiativepass")
+                continue;
+            string precedence = child.Attribute("precedence")?.Value?.Trim() ?? string.Empty;
+            grants.Add(new DiceGrant
+            {
+                Unique = precedence.Length == 0 ? string.Empty : "precedence" + precedence,
+                Formula = child.Value.Trim(),
+                Add = add
+            });
+        }
+        return grants;
+    }
+
+    private static int WoundModifier(CharacterFile character)
+    {
+        int physical = Count(character.PhysicalCMFilled);
+        int stun = Count(character.StunCMFilled);
+        int physicalMax = Count(character.PhysicalCM);
+        int stunMax = Count(character.StunCM);
+        if (physicalMax > 0 && physical > physicalMax)
+            physical = physicalMax;
+        if (stunMax > 0 && stun > stunMax)
+            stun = stunMax;
+        int penalty = 0;
+        if (physical > 0)
+            penalty -= physical / 3;
+        if (stun > 0)
+            penalty -= stun / 3;
+        return penalty;
+    }
+
     private static int AttributeTotal(CharacterFile character, string abbrev)
     {
         foreach (CharacterNode attribute in character.Attributes)
@@ -3584,7 +3886,7 @@ public partial class CharacterWindow : Window
         }
     }
 
-    private void ShowPowers(CharacterFile character)
+    private void ShowPowers(CharacterFile character, Action refreshFooter)
     {
         TextBlock pool = this.FindControl<TextBlock>("PowerPoints");
         ListBox list = this.FindControl<ListBox>("PowerList");
@@ -3595,6 +3897,7 @@ public partial class CharacterWindow : Window
                 used += PowerPointCost(power);
             decimal total = PowerPointPool(character);
             pool.Text = "Power Points " + PointText(total - used) + " remaining of " + PointText(total);
+            refreshFooter();
         }
         list.ItemTemplate = new FuncDataTemplate<PowerRow>((item, _) =>
         {
