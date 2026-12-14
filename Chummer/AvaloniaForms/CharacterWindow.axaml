@@ -117,7 +117,10 @@
         </DockPanel>
       </TabItem>
       <TabItem Header="Critter Powers">
-        <ListBox x:Name="CritterPowerList"/>
+        <DockPanel>
+          <Button x:Name="AddCritterPower" DockPanel.Dock="Top" Content="Add Power" HorizontalAlignment="Left" Margin="0,0,0,8"/>
+          <ListBox x:Name="CritterPowerList"/>
+        </DockPanel>
       </TabItem>
       <TabItem Header="Limits">
         <ListBox x:Name="LimitList"/>

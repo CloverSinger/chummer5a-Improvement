@@ -66,6 +66,7 @@ public sealed class CharacterFile
     public string Alias => Field("alias");
     public string Metatype => Field("metatype");
     public string Metavariant => Field("metavariant");
+    public string MetatypeCategory => Field("metatypecategory");
     public string Movement => Field("movement");
     public string Walk => Field("walk");
     public string Run => Field("run");
@@ -761,6 +762,38 @@ public sealed class CharacterFile
             new XElement("enhancements"),
             new XElement("notes"),
             new XElement("notesColor", "Black"));
+        container.Add(power);
+        return new CharacterNode(power);
+    }
+
+    public CharacterNode AddCritterPower(string id, string name, string extra, int rating, string category, string type, string action, string range, string duration, int karma, string source, string page)
+    {
+        if (_character == null)
+            return null;
+        XElement container = _character.Element("critterpowers");
+        if (container == null)
+            _character.Add(container = new XElement("critterpowers"));
+        XElement power = new XElement("critterpower",
+            new XElement("sourceid", id ?? string.Empty),
+            new XElement("guid", Guid.NewGuid().ToString("D")),
+            new XElement("name", name ?? string.Empty),
+            new XElement("extra", extra ?? string.Empty),
+            new XElement("rating", rating.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new XElement("category", category ?? string.Empty),
+            new XElement("type", type ?? string.Empty),
+            new XElement("action", action ?? string.Empty),
+            new XElement("range", range ?? string.Empty),
+            new XElement("duration", duration ?? string.Empty),
+            new XElement("grade", "0"),
+            new XElement("source", source ?? string.Empty),
+            new XElement("page", page ?? string.Empty),
+            new XElement("karma", karma.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new XElement("points", "0"),
+            new XElement("counttowardslimit", "True"),
+            new XElement("bonus"),
+            new XElement("notes"),
+            new XElement("notesColor", "Black"),
+            new XElement("sortorder", "0"));
         container.Add(power);
         return new CharacterNode(power);
     }

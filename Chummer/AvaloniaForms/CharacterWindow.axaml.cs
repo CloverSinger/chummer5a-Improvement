@@ -334,7 +334,7 @@ public partial class CharacterWindow : Window
         ShowPowers(character, RefreshFooter);
         ShowComplexForms(character, SpendKarma);
         ShowAIPrograms(character, SpendKarma);
-        List(this, "CritterPowerList").ItemsSource = Lines(character.CritterPowers, "extra");
+        ShowCritterPowers(character, SpendKarma, RefreshFooter);
         RefreshLimits(character);
         ShowInitiation(character, SpendKarma, () =>
         {
@@ -3884,6 +3884,586 @@ public partial class CharacterWindow : Window
             }
             _focusData.Add(info);
         }
+    }
+
+    private sealed class CritterPowerInfo
+    {
+        public string Id = string.Empty;
+        public string Name = string.Empty;
+        public string Category = string.Empty;
+        public string Type = string.Empty;
+        public string Action = string.Empty;
+        public string Range = string.Empty;
+        public string Duration = string.Empty;
+        public string Source = string.Empty;
+        public string Page = string.Empty;
+        public int Karma;
+        public bool HasRating;
+        public int MaxRating = 100;
+        public XElement Select;
+        public XElement Required;
+        public XElement Forbidden;
+
+        public override string ToString()
+        {
+            if (Karma <= 0)
+                return Name;
+            return Name + "    " + Karma;
+        }
+    }
+
+    private static List<CritterPowerInfo> _critterPowers;
+
+    private void ShowCritterPowers(CharacterFile character, Action<int> spendKarma, Action refreshFooter)
+    {
+        ListBox list = this.FindControl<ListBox>("CritterPowerList");
+        list.ItemTemplate = new FuncDataTemplate<CharacterNode>((item, _) =>
+        {
+            if (item == null)
+                return new Panel();
+            bool removable = Count(item.Field("grade")) == 0;
+            Grid grid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse(removable ? "*,72" : "*") };
+            StackPanel text = new StackPanel();
+            text.Children.Add(new TextBlock { Text = CritterPowerLabel(item), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
+            string detail = CritterPowerDetail(item);
+            if (detail.Length > 0)
+                text.Children.Add(new TextBlock { Text = detail, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+            AddCell(grid, text, 0);
+            if (!removable)
+                return grid;
+            CharacterNode captured = item;
+            Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
+            remove.Click += (_, __) =>
+            {
+                string id = captured.Field("guid");
+                List<CharacterNode> sustained = new List<CharacterNode>();
+                foreach (CharacterNode link in character.Sustained)
+                {
+                    if (link.Field("linkedobject") == id)
+                        sustained.Add(link);
+                }
+                foreach (CharacterNode link in sustained)
+                {
+                    if (link.Element != null)
+                        link.Element.Remove();
+                }
+                if (captured.Element != null)
+                    captured.Element.Remove();
+                BindCritterPowers(list, character);
+                refreshFooter();
+            };
+            AddCell(grid, remove, 1);
+            return grid;
+        });
+        BindCritterPowers(list, character);
+        this.FindControl<Button>("AddCritterPower").Click += async (_, __) =>
+        {
+            CritterPowerInfo chosen = await AskCritterPower(character);
+            if (chosen == null)
+                return;
+            int rating = 0;
+            if (chosen.HasRating)
+            {
+                int max = chosen.MaxRating < 1 ? 100 : chosen.MaxRating;
+                decimal? picked = await AskNumber("Rating", chosen.Name, 1, max, 1, true);
+                if (!picked.HasValue)
+                    return;
+                rating = (int)picked.Value;
+            }
+            string extra = await AskCritterExtra(chosen);
+            if (extra == null)
+                return;
+            if (extra.Length == 0 && rating != 0)
+                extra = rating.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            CharacterNode power = character.AddCritterPower(chosen.Id, chosen.Name, extra, rating, chosen.Category, chosen.Type, chosen.Action, chosen.Range, chosen.Duration, chosen.Karma, chosen.Source, chosen.Page);
+            if (character.Created)
+            {
+                spendKarma(chosen.Karma);
+                CharacterNode expense = character.AddExpense(DateTime.Now, -chosen.Karma, "Purchased Critter Power " + chosen.Name, false, false, false, "AddCritterPower", string.Empty);
+                XElement objectId = expense == null || expense.Element == null ? null : expense.Element.Element("undo")?.Element("objectid");
+                if (objectId != null && power != null)
+                    objectId.Value = power.Field("guid");
+                CheckBox freeKarma = this.FindControl<CheckBox>("ShowFreeKarma");
+                BindExpenses(this.FindControl<ListBox>("KarmaExpenseList"), character, false, freeKarma != null && freeKarma.IsChecked == true);
+            }
+            else
+                refreshFooter();
+            BindCritterPowers(list, character);
+        };
+    }
+
+    private static void BindCritterPowers(ListBox list, CharacterFile character)
+    {
+        List<CharacterNode> powers = new List<CharacterNode>();
+        foreach (CharacterNode power in character.CritterPowers)
+            powers.Add(power);
+        powers.Sort((left, right) => string.Compare(CritterPowerLabel(left), CritterPowerLabel(right), StringComparison.CurrentCultureIgnoreCase));
+        list.ItemsSource = powers;
+    }
+
+    private static string CritterPowerLabel(CharacterNode power)
+    {
+        string name = power.Field("name");
+        string extra = power.Field("extra");
+        int rating = Count(power.Field("rating"));
+        string ratingText = rating.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (extra.Length > 0)
+        {
+            name += " (" + extra + ")";
+            if (rating > 0 && extra != ratingText)
+                name += " " + ratingText;
+        }
+        else if (rating > 0)
+            name += " (" + ratingText + ")";
+        return name;
+    }
+
+    private static string CritterPowerDetail(CharacterNode power)
+    {
+        List<string> parts = new List<string>();
+        string type = CritterWord(power.Field("type"));
+        string action = CritterWord(power.Field("action"));
+        string range = power.Field("range");
+        string duration = CritterWord(power.Field("duration"));
+        if (type.Length > 0)
+            parts.Add(type);
+        if (action.Length > 0)
+            parts.Add(action);
+        if (range.Length > 0)
+            parts.Add(range);
+        if (duration.Length > 0)
+            parts.Add(duration);
+        string source = power.Field("source");
+        string page = power.Field("page");
+        if (source.Length > 0 || page.Length > 0)
+            parts.Add((source + " " + page).Trim());
+        return string.Join("    ", parts);
+    }
+
+    private static string CritterWord(string text)
+    {
+        switch (text.ToUpperInvariant())
+        {
+            case "M":
+                return "Mana";
+            case "P":
+                return "Physical";
+            case "AUTO":
+                return "Automatic";
+            case "FREE":
+                return "Free";
+            case "SIMPLE":
+                return "Simple";
+            case "COMPLEX":
+                return "Complex";
+            case "SPECIAL":
+                return "Special";
+            case "INSTANT":
+                return "Instant";
+            case "SUSTAINED":
+                return "Sustained";
+            case "ALWAYS":
+                return "Always";
+            default:
+                return text;
+        }
+    }
+
+    private static void LoadCritterPowers()
+    {
+        if (_critterPowers != null)
+            return;
+        _critterPowers = new List<CritterPowerInfo>();
+        string path = DataFilePath("critterpowers.xml");
+        if (path.Length == 0)
+            return;
+        XElement powers;
+        try
+        {
+            powers = XDocument.Load(path).Root?.Element("powers");
+        }
+        catch (System.Xml.XmlException)
+        {
+            return;
+        }
+        catch (IOException)
+        {
+            return;
+        }
+        if (powers == null)
+            return;
+        foreach (XElement power in powers.Elements("power"))
+        {
+            if (power.Element("hide") != null)
+                continue;
+            string name = power.Element("name")?.Value ?? string.Empty;
+            if (name.Length == 0)
+                continue;
+            CritterPowerInfo info = new CritterPowerInfo
+            {
+                Id = power.Element("id")?.Value ?? string.Empty,
+                Name = name,
+                Category = power.Element("category")?.Value ?? string.Empty,
+                Type = power.Element("type")?.Value ?? string.Empty,
+                Action = power.Element("action")?.Value ?? string.Empty,
+                Range = power.Element("range")?.Value ?? string.Empty,
+                Duration = power.Element("duration")?.Value ?? string.Empty,
+                Source = power.Element("source")?.Value ?? string.Empty,
+                Page = power.Element("page")?.Value ?? string.Empty,
+                Karma = Count(power.Element("karma")?.Value),
+                Required = power.Element("required"),
+                Forbidden = power.Element("forbidden")
+            };
+            XElement rating = power.Element("rating");
+            if (rating != null)
+            {
+                info.HasRating = true;
+                int max = Count(rating.Value);
+                info.MaxRating = max > 0 ? max : 100;
+            }
+            XElement bonus = power.Element("bonus");
+            if (bonus != null)
+            {
+                foreach (XElement node in bonus.Descendants())
+                {
+                    string nodeName = node.Name.LocalName;
+                    if (nodeName == "selecttext" || nodeName == "selectattribute" || nodeName == "selectskill" || nodeName == "selectspell")
+                    {
+                        info.Select = node;
+                        break;
+                    }
+                }
+            }
+            _critterPowers.Add(info);
+        }
+        _critterPowers.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.CurrentCultureIgnoreCase));
+    }
+
+    private async Task<CritterPowerInfo> AskCritterPower(CharacterFile character)
+    {
+        LoadCritterPowers();
+        List<CritterPowerInfo> available = new List<CritterPowerInfo>();
+        foreach (CritterPowerInfo power in _critterPowers)
+        {
+            if (CritterPowerAvailable(character, power))
+                available.Add(power);
+        }
+        if (available.Count == 0)
+        {
+            Window empty = new Window
+            {
+                Title = "Critter Power",
+                Width = 360,
+                Height = 140,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                CanResize = false
+            };
+            Button close = new Button { Content = "OK", MinWidth = 72, HorizontalAlignment = HorizontalAlignment.Right };
+            close.Click += (_, __) => empty.Close();
+            StackPanel notice = new StackPanel { Margin = new Thickness(12), Spacing = 12 };
+            notice.Children.Add(new TextBlock { Text = "Nothing available to add.", TextWrapping = TextWrapping.Wrap });
+            notice.Children.Add(close);
+            empty.Content = notice;
+            await empty.ShowDialog(this);
+            return null;
+        }
+        Window dialog = new Window
+        {
+            Title = "Critter Power",
+            Width = 480,
+            Height = 560,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        List<string> categories = new List<string>();
+        foreach (CritterPowerInfo power in available)
+        {
+            if (power.Category.Length > 0 && !categories.Contains(power.Category))
+                categories.Add(power.Category);
+        }
+        categories.Sort(StringComparer.CurrentCultureIgnoreCase);
+        categories.Insert(0, "All");
+        ComboBox category = new ComboBox { ItemsSource = categories, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
+        TextBox filter = new TextBox { Watermark = "Filter" };
+        ListBox choices = new ListBox();
+        void RefreshChoices()
+        {
+            string text = filter.Text == null ? string.Empty : filter.Text.Trim();
+            string selected = category.SelectedItem as string ?? "All";
+            List<CritterPowerInfo> match = new List<CritterPowerInfo>();
+            foreach (CritterPowerInfo power in available)
+            {
+                if (selected != "All" && power.Category != selected)
+                    continue;
+                if (text.Length > 0 && power.Name.IndexOf(text, StringComparison.OrdinalIgnoreCase) < 0)
+                    continue;
+                match.Add(power);
+            }
+            choices.ItemsSource = match;
+        }
+        category.SelectionChanged += (_, __) => RefreshChoices();
+        filter.TextChanged += (_, __) => RefreshChoices();
+        RefreshChoices();
+        Button add = new Button { Content = "Add", MinWidth = 72 };
+        Button cancel = new Button { Content = "Cancel", MinWidth = 72 };
+        add.Click += (_, __) => dialog.Close(true);
+        cancel.Click += (_, __) => dialog.Close(false);
+        StackPanel buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Margin = new Thickness(0, 8, 0, 0) };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(add);
+        DockPanel panel = new DockPanel { Margin = new Thickness(12) };
+        DockPanel.SetDock(category, Dock.Top);
+        category.Margin = new Thickness(0, 0, 0, 8);
+        DockPanel.SetDock(filter, Dock.Top);
+        filter.Margin = new Thickness(0, 0, 0, 8);
+        DockPanel.SetDock(buttons, Dock.Bottom);
+        panel.Children.Add(category);
+        panel.Children.Add(filter);
+        panel.Children.Add(buttons);
+        panel.Children.Add(choices);
+        dialog.Content = panel;
+        object result = await dialog.ShowDialog<object>(this);
+        if (!(result is bool accepted) || !accepted)
+            return null;
+        return choices.SelectedItem as CritterPowerInfo;
+    }
+
+    private static bool CritterPowerAvailable(CharacterFile character, CritterPowerInfo power)
+    {
+        if (power.Forbidden != null && CritterNodeMet(character, power.Forbidden))
+            return false;
+        if (power.Required != null && !CritterNodeMet(character, power.Required))
+            return false;
+        return true;
+    }
+
+    private static bool CritterNodeMet(CharacterFile character, XElement node)
+    {
+        string name = node.Name.LocalName;
+        if (name == "required" || name == "allof" || name == "group")
+        {
+            foreach (XElement child in node.Elements())
+            {
+                if (!CritterNodeMet(character, child))
+                    return false;
+            }
+            return true;
+        }
+        if (name == "forbidden" || name == "oneof" || name == "grouponeof")
+        {
+            foreach (XElement child in node.Elements())
+            {
+                if (CritterNodeMet(character, child))
+                    return true;
+            }
+            return false;
+        }
+        if (name == "attribute")
+        {
+            string attribute = node.Element("name")?.Value ?? string.Empty;
+            return AttributeTotal(character, attribute) >= Count(node.Element("total")?.Value);
+        }
+        if (name == "parentdetails")
+        {
+            string who = node.Element("name")?.Value ?? string.Empty;
+            who = who.Trim();
+            return who.Length > 0 && (string.Equals(character.Metatype, who, StringComparison.OrdinalIgnoreCase) || string.Equals(character.Metavariant, who, StringComparison.OrdinalIgnoreCase));
+        }
+        string value = node.Value == null ? string.Empty : node.Value.Trim();
+        if (name == "quality")
+        {
+            foreach (CharacterNode quality in character.Qualities)
+            {
+                if (quality.Field("name") == value)
+                    return true;
+            }
+            return false;
+        }
+        if (name == "critterpower")
+        {
+            foreach (CharacterNode power in character.CritterPowers)
+            {
+                if (power.Field("name") == value)
+                    return true;
+            }
+            return false;
+        }
+        if (name == "metatypecategory")
+            return string.Equals(character.MetatypeCategory, value, StringComparison.OrdinalIgnoreCase);
+        return false;
+    }
+
+    private async Task<string> AskCritterExtra(CritterPowerInfo power)
+    {
+        XElement select = power.Select;
+        if (select == null)
+            return string.Empty;
+        string kind = select.Name.LocalName;
+        if (kind == "selectattribute")
+        {
+            List<CatalogItem> attributes = new List<CatalogItem>();
+            string[] names = { "BOD", "AGI", "REA", "STR", "CHA", "INT", "LOG", "WIL", "EDG", "MAG", "RES" };
+            foreach (string name in names)
+            {
+                bool excluded = false;
+                foreach (XElement exclude in select.Elements("excludeattribute"))
+                {
+                    if (exclude.Value == name)
+                        excluded = true;
+                }
+                if (!excluded)
+                    attributes.Add(new CatalogItem { Name = name });
+            }
+            CatalogItem chosen = await AskCatalog("Attribute", attributes);
+            return chosen == null ? null : chosen.Name;
+        }
+        if (kind == "selectskill")
+        {
+            List<CatalogItem> skills = CritterSkillChoices(select.Attribute("skillcategory")?.Value ?? string.Empty);
+            CatalogItem chosen = await AskCatalog("Skill", skills);
+            return chosen == null ? null : chosen.Name;
+        }
+        if (kind == "selectspell")
+        {
+            LoadSpellData();
+            List<CatalogItem> spells = new List<CatalogItem>();
+            foreach (SpellInfo spell in _spellData)
+                spells.Add(new CatalogItem { Name = spell.Name });
+            spells.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.CurrentCultureIgnoreCase));
+            CatalogItem chosen = await AskCatalog("Spell", spells);
+            return chosen == null ? null : chosen.Name;
+        }
+        List<string> choices = CritterTextChoices(select);
+        bool editable = string.Equals(select.Attribute("allowedit")?.Value, "True", StringComparison.OrdinalIgnoreCase);
+        if (choices.Count == 0)
+            return await AskText(power.Name, "Extra");
+        if (editable)
+            return await AskEditable(power.Name, choices);
+        List<CatalogItem> items = new List<CatalogItem>();
+        foreach (string choice in choices)
+            items.Add(new CatalogItem { Name = choice });
+        CatalogItem picked = await AskCatalog(power.Name, items);
+        return picked == null ? null : picked.Name;
+    }
+
+    private static List<CatalogItem> CritterSkillChoices(string category)
+    {
+        List<CatalogItem> skills = new List<CatalogItem>();
+        string path = DataFilePath("skills.xml");
+        if (path.Length == 0)
+            return skills;
+        XElement root;
+        try
+        {
+            root = XDocument.Load(path).Root?.Element("skills");
+        }
+        catch (System.Xml.XmlException)
+        {
+            return skills;
+        }
+        catch (IOException)
+        {
+            return skills;
+        }
+        if (root == null)
+            return skills;
+        foreach (XElement skill in root.Elements("skill"))
+        {
+            string name = skill.Element("name")?.Value ?? string.Empty;
+            if (name.Length == 0)
+                continue;
+            if (category.Length > 0 && (skill.Element("category")?.Value ?? string.Empty) != category)
+                continue;
+            skills.Add(new CatalogItem { Name = name });
+        }
+        skills.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.CurrentCultureIgnoreCase));
+        return skills;
+    }
+
+    private static List<string> CritterTextChoices(XElement select)
+    {
+        List<string> choices = new List<string>();
+        string file = select.Attribute("xml")?.Value ?? string.Empty;
+        string xpath = select.Attribute("xpath")?.Value ?? string.Empty;
+        if (file.Length == 0 || xpath.Length == 0)
+            return choices;
+        if (file == "spells.xml")
+        {
+            LoadSpellData();
+            foreach (SpellInfo spell in _spellData)
+            {
+                if (xpath.IndexOf("Rituals", StringComparison.Ordinal) >= 0 && spell.Category != "Rituals")
+                    continue;
+                if (spell.Name.Length > 0)
+                    choices.Add(spell.Name);
+            }
+            choices.Sort(StringComparer.CurrentCultureIgnoreCase);
+            return choices;
+        }
+        string path = DataFilePath(file);
+        if (path.Length == 0)
+            return choices;
+        XElement root;
+        try
+        {
+            root = XDocument.Load(path).Root;
+        }
+        catch (System.Xml.XmlException)
+        {
+            return choices;
+        }
+        catch (IOException)
+        {
+            return choices;
+        }
+        if (root == null)
+            return choices;
+        if (xpath.IndexOf("elements", StringComparison.Ordinal) >= 0)
+            AddNamedValues(choices, root.Element("elements"), "element");
+        if (xpath.IndexOf("immunities", StringComparison.Ordinal) >= 0)
+            AddNamedValues(choices, root.Element("immunities"), "immunity");
+        choices.Sort(StringComparer.CurrentCultureIgnoreCase);
+        return choices;
+    }
+
+    private static void AddNamedValues(List<string> choices, XElement container, string itemName)
+    {
+        if (container == null)
+            return;
+        foreach (XElement item in container.Elements(itemName))
+        {
+            string value = item.Value == null ? string.Empty : item.Value.Trim();
+            if (value.Length > 0 && !choices.Contains(value))
+                choices.Add(value);
+        }
+    }
+
+    private async Task<string> AskEditable(string title, List<string> choices)
+    {
+        Window dialog = new Window
+        {
+            Title = title,
+            Width = 420,
+            Height = 180,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            CanResize = false
+        };
+        ComboBox value = new ComboBox { IsEditable = true, ItemsSource = choices, HorizontalAlignment = HorizontalAlignment.Stretch };
+        Button add = new Button { Content = "Add", MinWidth = 72 };
+        Button cancel = new Button { Content = "Cancel", MinWidth = 72 };
+        add.Click += (_, __) => dialog.Close(true);
+        cancel.Click += (_, __) => dialog.Close(false);
+        StackPanel buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(add);
+        StackPanel panel = new StackPanel { Margin = new Thickness(12), Spacing = 8 };
+        panel.Children.Add(new TextBlock { Text = title });
+        panel.Children.Add(value);
+        panel.Children.Add(buttons);
+        dialog.Content = panel;
+        object result = await dialog.ShowDialog<object>(this);
+        if (!(result is bool accepted) || !accepted)
+            return null;
+        return value.Text == null ? string.Empty : value.Text.Trim();
     }
 
     private void ShowPowers(CharacterFile character, Action refreshFooter)
