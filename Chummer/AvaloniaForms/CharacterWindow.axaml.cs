@@ -596,7 +596,7 @@ public partial class CharacterWindow : Window
         if (item.Kind == SkillVisualKind.Header)
             return new TextBlock { Text = item.Text, FontWeight = FontWeight.Bold, Margin = new Thickness(0, 8, 0, 2) };
         if (item.Kind == SkillVisualKind.Columns)
-            return PointHeader();
+            return PointHeader(true);
         if (item.Kind == SkillVisualKind.Group)
         {
             GroupRanks captured = item.Group;
@@ -641,7 +641,7 @@ public partial class CharacterWindow : Window
         CharacterNode skill = item.Skill;
         StackPanel block = new StackPanel();
         Grid grid = (Grid)PointRow(skill.Field("name"), string.Empty, skill, 6, false, (spentBase, spentKarma) => SkillKarmaCost(spentBase, spentBase + spentKarma, 1, 1), item.SpendKarma, item.SpendBase);
-        grid.ColumnDefinitions = ColumnDefinitions.Parse("2*,140,80,80,40");
+        grid.ColumnDefinitions = ColumnDefinitions.Parse("2*,140,120,120,40");
         TextBox name = new TextBox { Text = skill.Field("name"), VerticalAlignment = VerticalAlignment.Center };
         name.TextChanged += (_, __) => skill.SetField("name", name.Text ?? string.Empty);
         ComboBox category = new ComboBox { ItemsSource = item.Categories, SelectedItem = skill.Field("skillcategory"), VerticalAlignment = VerticalAlignment.Center };
@@ -656,7 +656,7 @@ public partial class CharacterWindow : Window
         };
         ReplaceColumn(grid, 0, name);
         ReplaceColumn(grid, 1, category);
-        grid.ColumnDefinitions = ColumnDefinitions.Parse("2*,140,80,80,40,72");
+        grid.ColumnDefinitions = ColumnDefinitions.Parse("2*,140,120,120,40,72");
         Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
         remove.Click += (_, __) => DropKnowledge(item);
         AddCell(grid, remove, 5);
@@ -912,9 +912,12 @@ public partial class CharacterWindow : Window
         return levels * improve;
     }
 
-    private static Control PointHeader()
+    private static Control PointHeader(bool wideRatings = false)
     {
-        return PointGrid("Name", "Limits", "Base", "Karma", "Total");
+        Grid grid = PointGrid("Name", "Limits", "Base", "Karma", "Total");
+        if (wideRatings)
+            grid.ColumnDefinitions = ColumnDefinitions.Parse("2*,90,120,120,40");
+        return grid;
     }
 
     private static bool IsSpecial(string name)
@@ -1163,6 +1166,8 @@ public partial class CharacterWindow : Window
         TextBlock totalLabel = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
         NumericUpDown baseBox = Spinner(basePoints, Math.Max(cap, basePoints));
         NumericUpDown karmaBox = Spinner(karma, Math.Max(cap, karma));
+        TextBlock baseNumber = hasTotal ? null : new TextBlock { FontWeight = FontWeight.Bold, MinWidth = 20, VerticalAlignment = VerticalAlignment.Center };
+        TextBlock karmaNumber = hasTotal ? null : new TextBlock { FontWeight = FontWeight.Bold, MinWidth = 20, VerticalAlignment = VerticalAlignment.Center };
         bool updating = false;
         void Paint()
         {
@@ -1177,6 +1182,10 @@ public partial class CharacterWindow : Window
                 karmaBox.Maximum = Math.Max(shownKarma, Math.Max(cap - shownBase, 0));
                 baseBox.Value = shownBase;
                 karmaBox.Value = shownKarma;
+                if (baseNumber != null)
+                    baseNumber.Text = shownBase.ToString();
+                if (karmaNumber != null)
+                    karmaNumber.Text = shownKarma.ToString();
                 totalLabel.Text = (hasTotal ? total : shownBase + shownKarma).ToString();
             }
             finally
@@ -1239,15 +1248,26 @@ public partial class CharacterWindow : Window
             Paint();
         }
         Grid grid = PointGrid(label, limits, null, null, null);
-        grid.Children.Add(baseBox);
-        Grid.SetColumn(baseBox, 2);
-        grid.Children.Add(karmaBox);
-        Grid.SetColumn(karmaBox, 3);
+        if (baseNumber != null)
+        {
+            AddCell(grid, RatingReadout(baseNumber, baseBox), 2);
+            AddCell(grid, RatingReadout(karmaNumber, karmaBox), 3);
+        }
+        else
+        {
+            grid.Children.Add(baseBox);
+            Grid.SetColumn(baseBox, 2);
+            grid.Children.Add(karmaBox);
+            Grid.SetColumn(karmaBox, 3);
+        }
         grid.Children.Add(totalLabel);
         Grid.SetColumn(totalLabel, 4);
+        if (baseNumber != null)
+            grid.ColumnDefinitions = ColumnDefinitions.Parse(remove != null ? "2*,90,120,120,40,72" : "2*,90,120,120,40");
         if (remove != null)
         {
-            grid.ColumnDefinitions = ColumnDefinitions.Parse("2*,90,80,80,40,72");
+            if (baseNumber == null)
+                grid.ColumnDefinitions = ColumnDefinitions.Parse("2*,90,80,80,40,72");
             Button button = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
             button.Click += (_, __) => remove(grid);
             AddCell(grid, button, 5);
@@ -2245,6 +2265,14 @@ public partial class CharacterWindow : Window
                 spendKarma(_pendingSpiritServices);
             BindSpirits(list, character);
         };
+    }
+
+    private static Control RatingReadout(TextBlock value, NumericUpDown spinner)
+    {
+        StackPanel line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        line.Children.Add(value);
+        line.Children.Add(spinner);
+        return line;
     }
 
     private static Control SpiritRating(string label, TextBlock value, NumericUpDown spinner)
