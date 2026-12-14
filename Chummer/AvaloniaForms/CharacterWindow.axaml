@@ -135,8 +135,11 @@
           </ScrollViewer>
         </DockPanel>
       </TabItem>
-      <TabItem Header="AI Programs">
-        <ListBox x:Name="AIProgramList"/>
+      <TabItem x:Name="AIProgramTab" Header="AI Programs">
+        <DockPanel>
+          <Button x:Name="AddAIProgram" DockPanel.Dock="Top" Content="Add Program" HorizontalAlignment="Left" Margin="0,0,0,8"/>
+          <ListBox x:Name="AIProgramList"/>
+        </DockPanel>
       </TabItem>
       <TabItem Header="Cyberware">
         <ListBox x:Name="CyberwareList"/>

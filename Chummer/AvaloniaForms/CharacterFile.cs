@@ -106,6 +106,8 @@ public sealed class CharacterFile
     public string Karma => Field("karma");
     public string SpellLimit => Field("spelllimit");
     public string CfpLimit => Field("cfplimit");
+    public string AINormalProgramLimit => Field("ainormalprogramlimit");
+    public string AIAdvancedProgramLimit => Field("aiadvancedprogramlimit");
     public string TotalAttributes => Field("totalattributes");
     public string TotalSpecial => Field("totalspecial");
     public string SkillPointsMaximum => ChildField("newskills", "skillptsmax");
@@ -313,6 +315,29 @@ public sealed class CharacterFile
             new XElement("grade", "0"));
         container.Add(form);
         return new CharacterNode(form);
+    }
+
+    public CharacterNode AddAIProgram(string id, string name, bool advanced, string requiresProgram, string extra, string source, string page)
+    {
+        if (_character == null)
+            return null;
+        XElement container = _character.Element("aiprograms");
+        if (container == null)
+            _character.Add(container = new XElement("aiprograms"));
+        XElement program = new XElement("aiprogram",
+            new XElement("sourceid", id ?? string.Empty),
+            new XElement("guid", Guid.NewGuid().ToString("D")),
+            new XElement("name", name ?? string.Empty),
+            new XElement("candelete", "True"),
+            new XElement("isadvancedprogram", advanced ? "True" : "False"),
+            new XElement("requiresprogram", requiresProgram ?? string.Empty),
+            new XElement("extra", extra ?? string.Empty),
+            new XElement("source", source ?? string.Empty),
+            new XElement("page", page ?? string.Empty),
+            new XElement("notes"),
+            new XElement("notesColor", "Black"));
+        container.Add(program);
+        return new CharacterNode(program);
     }
 
     public CharacterNode AddSpirit(string name, int force, int services, bool bound, bool sprite, bool ignoreBoundLimit)

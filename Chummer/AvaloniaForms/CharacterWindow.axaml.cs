@@ -321,6 +321,7 @@ public partial class CharacterWindow : Window
         ShowFoci(character, SpendKarma, RefreshFooter);
         ShowPowers(character);
         ShowComplexForms(character, SpendKarma);
+        ShowAIPrograms(character, SpendKarma);
         List(this, "CritterPowerList").ItemsSource = Lines(character.CritterPowers, "extra");
         RefreshLimits(character);
         ShowInitiation(character, SpendKarma, () =>
@@ -330,8 +331,6 @@ public partial class CharacterWindow : Window
             else
                 ShowAttributeEditor(character, SpendKarma, SpendAttributePoints, () => ApplyKnowledge(0, true));
         });
-        List(this, "AIProgramList").ItemsSource = Lines(character.AIPrograms, "extra", "requiresprogram");
-
         List<string> cyberwares = new List<string>();
         AddGrouped(cyberwares, character.Cyberwares, "category", new[]
         {
@@ -1624,6 +1623,7 @@ public partial class CharacterWindow : Window
         public HashSet<string> MartialArts = new HashSet<string>();
         public HashSet<string> CritterPowers = new HashSet<string>();
         public HashSet<string> Powers = new HashSet<string>();
+        public HashSet<string> Programs = new HashSet<string>();
         public string Tradition = string.Empty;
         public string SpiritForm = string.Empty;
         public int InitiateGrade;
@@ -2020,6 +2020,7 @@ public partial class CharacterWindow : Window
         AddNames(facts.MartialArts, character.MartialArts);
         AddNames(facts.CritterPowers, character.CritterPowers);
         AddNames(facts.Powers, character.Powers);
+        AddNames(facts.Programs, character.AIPrograms);
         foreach (CharacterNode quality in character.Qualities)
         {
             string name = quality.Field("name");
@@ -2110,6 +2111,8 @@ public partial class CharacterWindow : Window
                 return facts.CritterPowers.Contains(clause.Name);
             case "power":
                 return facts.Powers.Contains(clause.Name);
+            case "program":
+                return facts.Programs.Contains(clause.Name);
             case "traditionspiritform":
                 return facts.SpiritForm == clause.Name;
             case "magenabled":
@@ -3870,6 +3873,276 @@ public partial class CharacterWindow : Window
         public bool SelectText;
         public bool MatrixAttribute;
         public List<RequirementGroup> Requirements = new List<RequirementGroup>();
+    }
+
+    private sealed class AIProgramInfo
+    {
+        public string Id = string.Empty;
+        public string Name = string.Empty;
+        public string Category = string.Empty;
+        public string Requires = string.Empty;
+        public string Source = string.Empty;
+        public string Page = string.Empty;
+        public bool Advanced;
+        public bool SelectText;
+        public List<RequirementGroup> Requirements = new List<RequirementGroup>();
+    }
+
+    private sealed class AIProgramRow
+    {
+        public bool Header;
+        public string Text = string.Empty;
+        public CharacterNode Program;
+    }
+
+    private static List<AIProgramInfo> _aiPrograms;
+
+    private void ShowAIPrograms(CharacterFile character, Action<int> spendKarma)
+    {
+        bool ai = character.AdvancedPrograms == "True";
+        this.FindControl<TabItem>("AIProgramTab").IsVisible = ai || HasAny(character.AIPrograms);
+        this.FindControl<Button>("AddAIProgram").IsVisible = ai;
+        ListBox list = this.FindControl<ListBox>("AIProgramList");
+        list.ItemTemplate = new FuncDataTemplate<AIProgramRow>((item, _) =>
+        {
+            if (item == null)
+                return new Panel();
+            if (item.Header)
+                return new TextBlock { Text = item.Text, FontWeight = FontWeight.Bold, Margin = new Thickness(0, 8, 0, 2) };
+            bool removable = item.Program.Field("candelete") != "False";
+            Grid grid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse(removable ? "*,72" : "*") };
+            AddCell(grid, new TextBlock { Text = AIProgramText(item.Program), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap }, 0);
+            if (!removable)
+                return grid;
+            CharacterNode captured = item.Program;
+            Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
+            remove.Click += (_, __) =>
+            {
+                int before = character.Created ? 0 : AIProgramKarmaTotal(character);
+                bool advanced = captured.Field("isadvancedprogram") == "True";
+                if (captured.Element.Parent != null)
+                    captured.Element.Remove();
+                if (character.Created)
+                    spendKarma(advanced ? -8 : -5);
+                else
+                    spendKarma(AIProgramKarmaTotal(character) - before);
+                BindAIPrograms(list, character);
+            };
+            AddCell(grid, remove, 1);
+            return grid;
+        });
+        BindAIPrograms(list, character);
+        this.FindControl<Button>("AddAIProgram").Click += async (_, __) =>
+        {
+            if (character.AdvancedPrograms != "True")
+            {
+                await Tell("Programs require an AI.");
+                return;
+            }
+            LoadAIPrograms();
+            bool magician = character.Magician == "True";
+            bool adept = character.Adept == "True";
+            RequirementFacts facts = RequirementFactsFor(character, magician, adept, new HashSet<string>());
+            HashSet<string> owned = new HashSet<string>();
+            foreach (CharacterNode program in character.AIPrograms)
+            {
+                if (program.Field("name").Length > 0)
+                    owned.Add(program.Field("name"));
+                if (program.Field("sourceid").Length > 0)
+                    owned.Add(program.Field("sourceid"));
+            }
+            List<CatalogItem> choices = new List<CatalogItem>();
+            foreach (AIProgramInfo info in _aiPrograms)
+            {
+                if (!AIProgramAvailable(info, owned))
+                    continue;
+                CatalogItem item = new CatalogItem
+                {
+                    Id = info.Id,
+                    Name = info.Name,
+                    Source = info.Source,
+                    Page = info.Page,
+                    Requirements = info.Requirements
+                };
+                if (!MeetsRequirements(item, facts))
+                    continue;
+                choices.Add(item);
+            }
+            choices.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.CurrentCultureIgnoreCase));
+            CatalogItem chosen = await AskCatalog("Program", choices);
+            if (chosen == null)
+                return;
+            AIProgramInfo selected = null;
+            foreach (AIProgramInfo info in _aiPrograms)
+            {
+                if (info.Id == chosen.Id || info.Name == chosen.Name)
+                {
+                    selected = info;
+                    break;
+                }
+            }
+            if (selected == null)
+                return;
+            string extra = string.Empty;
+            if (selected.SelectText)
+            {
+                extra = await AskText("Program", selected.Name);
+                if (extra == null)
+                    return;
+            }
+            int before = character.Created ? 0 : AIProgramKarmaTotal(character);
+            if (character.AddAIProgram(selected.Id, selected.Name, selected.Advanced, selected.Requires, extra, selected.Source, selected.Page) == null)
+                return;
+            if (character.Created)
+                spendKarma(selected.Advanced ? 8 : 5);
+            else
+                spendKarma(AIProgramKarmaTotal(character) - before);
+            BindAIPrograms(list, character);
+        };
+    }
+
+    private static void BindAIPrograms(ListBox list, CharacterFile character)
+    {
+        string[] order = { "Common Programs", "Hacking Programs", "Software", "Autosofts", "Advanced Programs" };
+        AvaloniaList<AIProgramRow> items = new AvaloniaList<AIProgramRow>();
+        List<CharacterNode> remaining = new List<CharacterNode>(character.AIPrograms);
+        foreach (string category in order)
+            AddAIProgramGroup(items, remaining, category);
+        while (remaining.Count > 0)
+        {
+            string category = AIProgramCategory(remaining[0]);
+            AddAIProgramGroup(items, remaining, category.Length == 0 ? "Other" : category);
+        }
+        list.ItemsSource = items;
+    }
+
+    private static void AddAIProgramGroup(AvaloniaList<AIProgramRow> items, List<CharacterNode> remaining, string category)
+    {
+        List<CharacterNode> matched = new List<CharacterNode>();
+        for (int i = remaining.Count - 1; i >= 0; i--)
+        {
+            if (AIProgramCategory(remaining[i]) != category)
+                continue;
+            matched.Add(remaining[i]);
+            remaining.RemoveAt(i);
+        }
+        if (matched.Count == 0)
+            return;
+        matched.Sort((left, right) => string.Compare(AIProgramText(left), AIProgramText(right), StringComparison.CurrentCultureIgnoreCase));
+        items.Add(new AIProgramRow { Header = true, Text = category });
+        foreach (CharacterNode program in matched)
+            items.Add(new AIProgramRow { Program = program });
+    }
+
+    private static string AIProgramCategory(CharacterNode program)
+    {
+        LoadAIPrograms();
+        string id = program.Field("sourceid");
+        string name = program.Field("name");
+        foreach (AIProgramInfo info in _aiPrograms)
+        {
+            if (id.Length > 0 && info.Id == id || info.Name == name)
+                return info.Category.Length == 0 ? "Programs" : info.Category;
+        }
+        return program.Field("isadvancedprogram") == "True" ? "Advanced Programs" : "Programs";
+    }
+
+    private static string AIProgramText(CharacterNode program)
+    {
+        StringBuilder line = new StringBuilder(program.Field("name"));
+        string extra = program.Field("extra");
+        if (extra.Length > 0)
+        {
+            line.Append(" (");
+            line.Append(extra);
+            line.Append(')');
+        }
+        string requires = program.Field("requiresprogram");
+        if (requires.Length > 0)
+        {
+            line.Append("  requires ");
+            line.Append(requires);
+        }
+        return line.ToString();
+    }
+
+    private static int AIProgramKarmaTotal(CharacterFile character)
+    {
+        int normal = 0;
+        int advanced = 0;
+        foreach (CharacterNode program in character.AIPrograms)
+        {
+            if (program.Field("candelete") == "False")
+                continue;
+            if (program.Field("isadvancedprogram") == "True")
+                advanced++;
+            else
+                normal++;
+        }
+        int normalLimit = Count(character.AINormalProgramLimit);
+        int advancedLimit = Count(character.AIAdvancedProgramLimit);
+        int karma = 0;
+        if (normal > normalLimit)
+        {
+            int spare = Math.Max(0, advancedLimit - advanced);
+            normal -= Math.Min(normal - normalLimit, spare);
+            if (normal > normalLimit)
+                karma += (normal - normalLimit) * 5;
+        }
+        if (advanced > advancedLimit)
+            karma += (advanced - advancedLimit) * 8;
+        return karma;
+    }
+
+    private static bool AIProgramAvailable(AIProgramInfo info, HashSet<string> owned)
+    {
+        if (info.Requires.Length > 0 && !owned.Contains(info.Requires))
+            return false;
+        if (info.SelectText)
+            return true;
+        return !owned.Contains(info.Name) && (info.Id.Length == 0 || !owned.Contains(info.Id));
+    }
+
+    private static void LoadAIPrograms()
+    {
+        if (_aiPrograms != null)
+            return;
+        _aiPrograms = new List<AIProgramInfo>();
+        string path = DataFilePath("programs.xml");
+        if (path.Length == 0)
+            return;
+        XElement programs = XDocument.Load(path).Root?.Element("programs");
+        if (programs == null)
+            return;
+        foreach (XElement program in programs.Elements("program"))
+        {
+            string name = program.Element("name")?.Value ?? string.Empty;
+            if (name.Length == 0)
+                continue;
+            string category = program.Element("category")?.Value ?? string.Empty;
+            AIProgramInfo info = new AIProgramInfo
+            {
+                Id = program.Element("id")?.Value ?? string.Empty,
+                Name = name,
+                Category = category,
+                Requires = program.Element("require")?.Value ?? string.Empty,
+                Source = program.Element("source")?.Value ?? string.Empty,
+                Page = program.Element("page")?.Value ?? string.Empty,
+                Advanced = category == "Advanced Programs",
+                SelectText = program.Element("bonus")?.Element("selecttext") != null
+            };
+            XElement required = program.Element("required");
+            if (required != null)
+            {
+                foreach (XElement group in required.Elements())
+                {
+                    if (group.Name.LocalName != "allof" && group.Name.LocalName != "oneof")
+                        continue;
+                    info.Requirements.Add(ReadRequirementGroup(group, group.Name.LocalName == "allof"));
+                }
+            }
+            _aiPrograms.Add(info);
+        }
     }
 
     private void ShowComplexForms(CharacterFile character, Action<int> spendKarma)
