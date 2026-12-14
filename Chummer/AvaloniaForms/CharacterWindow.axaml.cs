@@ -344,11 +344,7 @@ public partial class CharacterWindow : Window
         ShowPurchases(character, RefreshFooter, PurchaseKind.Drug);
         ShowPurchases(character, RefreshFooter, PurchaseKind.Lifestyle);
         ShowPurchases(character, RefreshFooter, PurchaseKind.Vehicle);
-
-        List<string> contacts = new List<string>();
-        foreach (CharacterNode contact in character.Contacts)
-            contacts.Add(Join(contact, "role", "connection", "loyalty", "metatype", "location"));
-        List(this, "ContactList").ItemsSource = contacts;
+        ShowContacts(character, SpendKarma);
 
         this.FindControl<TextBlock>("InfoConcept").Text = character.Concept;
         this.FindControl<TextBlock>("InfoDescription").Text = character.DescriptionText;
@@ -514,6 +510,8 @@ public partial class CharacterWindow : Window
                         refreshKnowledge();
                     if (abbrev == "MAG" || abbrev == "MAGAdept" || abbrev == "RES")
                         ShowMagicPages(character);
+                    if (abbrev == "CHA")
+                        AdjustContactKarma(character, spendKarma);
                 }));
         }
     }
@@ -5718,6 +5716,367 @@ public partial class CharacterWindow : Window
         public bool Header;
         public string Text = string.Empty;
         public CharacterNode Item;
+    }
+
+    private int _contactKarma = int.MinValue;
+
+    private sealed class ContactDraft
+    {
+        public string Name = string.Empty;
+        public string Role = string.Empty;
+        public string Metatype = string.Empty;
+        public string Location = string.Empty;
+        public int Connection = 1;
+        public int Loyalty = 1;
+        public bool Group;
+    }
+
+    private void ShowContacts(CharacterFile character, Action<int> spendKarma)
+    {
+        Button add = this.FindControl<Button>("AddContact");
+        ListBox list = this.FindControl<ListBox>("ContactList");
+        add.Click += async (_, __) =>
+        {
+            ContactDraft draft = await AskContact(character.Created ? 12 : 6);
+            if (draft == null)
+                return;
+            character.AddContact(draft.Name, draft.Role, draft.Location, draft.Metatype, draft.Connection, draft.Loyalty, draft.Group);
+            BindContacts(list, character);
+            AdjustContactKarma(character, spendKarma);
+        };
+        list.ItemTemplate = new FuncDataTemplate<CharacterNode>((item, _) =>
+        {
+            if (item == null)
+                return new Panel();
+            CharacterNode contact = item;
+            bool locked = contact.Element != null && contact.Element.Element("readonly") != null;
+            Grid grid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,Auto,Auto,Auto,72") };
+            AddCell(grid, new TextBlock { Text = ContactText(contact), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center }, 0);
+            if (locked)
+            {
+                AddCell(grid, new TextBlock { Text = "Connection " + Count(contact.Field("connection")), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) }, 1);
+                AddCell(grid, new TextBlock { Text = "Loyalty " + Count(contact.Field("loyalty")), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) }, 2);
+                return grid;
+            }
+            int connectionCap = character.Created ? 12 : 6;
+            AddCell(grid, ContactRating(contact, "connection", "Connection", connectionCap, character, spendKarma), 1);
+            AddCell(grid, ContactRating(contact, "loyalty", "Loyalty", 6, character, spendKarma), 2);
+            StackPanel flags = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(12, 0, 0, 0) };
+            flags.Children.Add(ContactFlag(contact, "group", "Group", character, spendKarma, list));
+            flags.Children.Add(ContactFlag(contact, "family", "Family", character, spendKarma, null));
+            flags.Children.Add(ContactFlag(contact, "blackmail", "Blackmail", character, spendKarma, null));
+            AddCell(grid, flags, 3);
+            Button remove = new Button { Content = "Remove", HorizontalAlignment = HorizontalAlignment.Right };
+            remove.Click += (_, __) =>
+            {
+                contact.Element?.Remove();
+                BindContacts(list, character);
+                AdjustContactKarma(character, spendKarma);
+            };
+            AddCell(grid, remove, 4);
+            return grid;
+        });
+        BindContacts(list, character);
+        AdjustContactKarma(character, spendKarma);
+    }
+
+    private static void BindContacts(ListBox list, CharacterFile character)
+    {
+        AvaloniaList<CharacterNode> items = new AvaloniaList<CharacterNode>();
+        foreach (CharacterNode contact in character.Contacts)
+            items.Add(contact);
+        list.ItemsSource = items;
+    }
+
+    private static string ContactText(CharacterNode contact)
+    {
+        StringBuilder line = new StringBuilder(contact.Field("name"));
+        AppendContact(line, contact, "role");
+        AppendContact(line, contact, "metatype");
+        AppendContact(line, contact, "location");
+        string type = contact.Field("type");
+        if (type.Length > 0 && type != "Contact")
+        {
+            line.Append("  ");
+            line.Append(type);
+        }
+        return line.ToString();
+    }
+
+    private static void AppendContact(StringBuilder line, CharacterNode contact, string field)
+    {
+        string value = contact.Field(field);
+        if (value.Length == 0)
+            return;
+        line.Append("  ");
+        line.Append(value);
+    }
+
+    private Control ContactRating(CharacterNode contact, string field, string label, int cap, CharacterFile character, Action<int> spendKarma)
+    {
+        int stored = Count(contact.Field(field));
+        bool groupedLoyalty = field == "loyalty" && contact.Field("group") == "True";
+        int shown = groupedLoyalty ? 1 : stored;
+        TextBlock count = new TextBlock { Text = shown.ToString(), FontWeight = FontWeight.Bold, VerticalAlignment = VerticalAlignment.Center, MinWidth = 24 };
+        NumericUpDown spinner = new NumericUpDown
+        {
+            Minimum = shown > 0 ? 1 : 0,
+            Maximum = Math.Max(cap, shown),
+            Value = shown,
+            Increment = 1,
+            FormatString = "0",
+            MinWidth = 88,
+            IsEnabled = !groupedLoyalty,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        spinner.ValueChanged += (_, __) =>
+        {
+            if (!spinner.Value.HasValue || (field == "loyalty" && contact.Field("group") == "True"))
+                return;
+            int next = (int)spinner.Value.Value;
+            count.Text = next.ToString();
+            if (next == Count(contact.Field(field)))
+                return;
+            contact.SetField(field, next.ToString());
+            AdjustContactKarma(character, spendKarma);
+        };
+        return SpiritRating(label, count, spinner);
+    }
+
+    private CheckBox ContactFlag(CharacterNode contact, string field, string label, CharacterFile character, Action<int> spendKarma, ListBox list)
+    {
+        CheckBox box = new CheckBox
+        {
+            Content = label,
+            IsChecked = contact.Field(field) == "True",
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        box.IsCheckedChanged += (_, __) =>
+        {
+            bool on = box.IsChecked == true;
+            if (on == (contact.Field(field) == "True"))
+                return;
+            contact.SetField(field, on ? "True" : "False");
+            if (list != null)
+                BindContacts(list, character);
+            AdjustContactKarma(character, spendKarma);
+        };
+        return box;
+    }
+
+    private void AdjustContactKarma(CharacterFile character, Action<int> spendKarma)
+    {
+        int next = ContactKarmaCost(character);
+        if (_contactKarma != int.MinValue && next != _contactKarma)
+            spendKarma(next - _contactKarma);
+        _contactKarma = next;
+        TextBlock label = this.FindControl<TextBlock>("ContactPoints");
+        if (label == null)
+            return;
+        if (character.Created)
+        {
+            label.Text = string.Empty;
+            label.IsVisible = false;
+            return;
+        }
+        label.IsVisible = true;
+        label.Text = ContactPointsUsed(character) + " of " + ContactPointPool(character);
+    }
+
+    private static int ContactKarmaCost(CharacterFile character)
+    {
+        int personal = 0;
+        int group = 0;
+        foreach (CharacterNode contact in character.Contacts)
+        {
+            int points = ContactPointCost(contact);
+            if (string.Equals(contact.Field("group"), "True", StringComparison.Ordinal))
+                group += points;
+            else
+                personal += points;
+        }
+        if (character.Created)
+            return group;
+        int over = personal - ContactPointPool(character);
+        if (over < 0)
+            over = 0;
+        return over + group;
+    }
+
+    private static int ContactPointsUsed(CharacterFile character)
+    {
+        int used = 0;
+        foreach (CharacterNode contact in character.Contacts)
+        {
+            if (string.Equals(contact.Field("group"), "True", StringComparison.Ordinal))
+                continue;
+            used += ContactPointCost(contact);
+        }
+        return used;
+    }
+
+    private static int ContactPointPool(CharacterFile character)
+    {
+        int cha = 0;
+        foreach (CharacterNode attribute in character.Attributes)
+        {
+            if (attribute.Field("name") != "CHA")
+                continue;
+            cha = Count(attribute.Field("metatypemin")) + Count(attribute.Field("base")) + Count(attribute.Field("karma")) + Count(attribute.Field("freebase"));
+            if (cha <= 0)
+                cha = Count(attribute.Field("totalvalue"));
+            break;
+        }
+        if (cha < 0)
+            cha = 0;
+        return cha * 3;
+    }
+
+    private static int ContactPointCost(CharacterNode contact)
+    {
+        if (string.Equals(contact.Field("free"), "True", StringComparison.Ordinal))
+            return 0;
+        string type = contact.Field("type");
+        if (type.Length > 0 && !string.Equals(type, "Contact", StringComparison.Ordinal))
+            return 0;
+        int loyalty = string.Equals(contact.Field("group"), "True", StringComparison.Ordinal) ? 1 : Count(contact.Field("loyalty"));
+        int points = Count(contact.Field("connection")) + loyalty;
+        if (string.Equals(contact.Field("family"), "True", StringComparison.Ordinal))
+            points++;
+        if (string.Equals(contact.Field("blackmail"), "True", StringComparison.Ordinal))
+            points += 2;
+        if (points < 2)
+            points = 2;
+        return points;
+    }
+
+    private async Task<ContactDraft> AskContact(int connectionMax)
+    {
+        Window dialog = new Window
+        {
+            Title = "Contact",
+            Width = 440,
+            Height = 520,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            CanResize = false
+        };
+        TextBox name = new TextBox { Watermark = "Name" };
+        ComboBox archetype = new ComboBox { ItemsSource = ContactArchetypes(), IsEditable = true, HorizontalAlignment = HorizontalAlignment.Stretch };
+        TextBox metatype = new TextBox { Watermark = "Metatype" };
+        TextBox location = new TextBox { Watermark = "Location" };
+        TextBlock nameMissing = new TextBlock { Text = "Enter a name.", IsVisible = false };
+        CheckBox group = new CheckBox { Content = "Group" };
+        TextBlock connectionText = new TextBlock { Text = "1", FontWeight = FontWeight.Bold, VerticalAlignment = VerticalAlignment.Center, MinWidth = 24 };
+        NumericUpDown connection = new NumericUpDown { Minimum = 1, Maximum = connectionMax, Value = 1, Increment = 1, FormatString = "0", MinWidth = 88 };
+        connection.ValueChanged += (_, __) =>
+        {
+            if (connection.Value.HasValue)
+                connectionText.Text = ((int)connection.Value.Value).ToString();
+        };
+        TextBlock loyaltyText = new TextBlock { Text = "1", FontWeight = FontWeight.Bold, VerticalAlignment = VerticalAlignment.Center, MinWidth = 24 };
+        NumericUpDown loyalty = new NumericUpDown { Minimum = 1, Maximum = 6, Value = 1, Increment = 1, FormatString = "0", MinWidth = 88 };
+        loyalty.ValueChanged += (_, __) =>
+        {
+            if (group.IsChecked == true)
+            {
+                loyaltyText.Text = "1";
+                return;
+            }
+            if (loyalty.Value.HasValue)
+                loyaltyText.Text = ((int)loyalty.Value.Value).ToString();
+        };
+        group.IsCheckedChanged += (_, __) =>
+        {
+            bool on = group.IsChecked == true;
+            loyalty.IsEnabled = !on;
+            loyaltyText.Text = on || !loyalty.Value.HasValue ? "1" : ((int)loyalty.Value.Value).ToString();
+        };
+        Button add = new Button { Content = "Add", MinWidth = 72 };
+        Button cancel = new Button { Content = "Cancel", MinWidth = 72 };
+        add.Click += (_, __) =>
+        {
+            if (string.IsNullOrWhiteSpace(name.Text))
+            {
+                nameMissing.IsVisible = true;
+                return;
+            }
+            dialog.Close(true);
+        };
+        cancel.Click += (_, __) => dialog.Close(false);
+        StackPanel buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(add);
+        StackPanel panel = new StackPanel { Margin = new Thickness(12), Spacing = 8 };
+        panel.Children.Add(new TextBlock { Text = "Name" });
+        panel.Children.Add(name);
+        panel.Children.Add(nameMissing);
+        panel.Children.Add(new TextBlock { Text = "Archetype" });
+        panel.Children.Add(archetype);
+        panel.Children.Add(new TextBlock { Text = "Metatype" });
+        panel.Children.Add(metatype);
+        panel.Children.Add(new TextBlock { Text = "Location" });
+        panel.Children.Add(location);
+        panel.Children.Add(ContactPrompt("Connection", connectionText, connection));
+        panel.Children.Add(ContactPrompt("Loyalty", loyaltyText, loyalty));
+        panel.Children.Add(group);
+        panel.Children.Add(buttons);
+        dialog.Content = panel;
+        object result = await dialog.ShowDialog<object>(this);
+        if (!(result is bool accepted) || !accepted)
+            return null;
+        return new ContactDraft
+        {
+            Name = name.Text.Trim(),
+            Role = ChosenArchetype(archetype),
+            Metatype = metatype.Text == null ? string.Empty : metatype.Text.Trim(),
+            Location = location.Text == null ? string.Empty : location.Text.Trim(),
+            Connection = connection.Value.HasValue ? (int)connection.Value.Value : 1,
+            Loyalty = loyalty.Value.HasValue ? (int)loyalty.Value.Value : 1,
+            Group = group.IsChecked == true
+        };
+    }
+
+    private static List<string> _contactArchetypes;
+
+    private static List<string> ContactArchetypes()
+    {
+        if (_contactArchetypes != null)
+            return _contactArchetypes;
+        List<string> names = new List<string>();
+        string path = DataFilePath("contacts.xml");
+        if (path.Length > 0)
+        {
+            XElement contacts = XDocument.Load(path).Root?.Element("contacts");
+            if (contacts != null)
+            {
+                foreach (XElement contact in contacts.Elements("contact"))
+                {
+                    string name = contact.Value.Trim();
+                    if (name.Length > 0)
+                        names.Add(name);
+                }
+            }
+        }
+        names.Sort(StringComparer.OrdinalIgnoreCase);
+        names.Insert(0, string.Empty);
+        _contactArchetypes = names;
+        return _contactArchetypes;
+    }
+
+    private static string ChosenArchetype(ComboBox archetype)
+    {
+        if (archetype.SelectedItem is string selected)
+            return selected.Trim();
+        return archetype.Text == null ? string.Empty : archetype.Text.Trim();
+    }
+
+    private static StackPanel ContactPrompt(string label, TextBlock shown, NumericUpDown spinner)
+    {
+        StackPanel line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        line.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, MinWidth = 88 });
+        line.Children.Add(shown);
+        line.Children.Add(spinner);
+        return line;
     }
 
     private static List<PurchaseItem> _armor;

@@ -454,6 +454,43 @@ public sealed class CharacterFile
         return new CharacterNode(item);
     }
 
+    public CharacterNode AddContact(string name, string role, string location, string metatype, int connection, int loyalty, bool group)
+    {
+        if (_character == null)
+            return null;
+        XElement container = _character.Element("contacts");
+        if (container == null)
+            _character.Add(container = new XElement("contacts"));
+        XElement contact = new XElement("contact",
+            new XElement("name", name ?? string.Empty),
+            new XElement("role", role ?? string.Empty),
+            new XElement("location", location ?? string.Empty),
+            new XElement("connection", connection.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new XElement("loyalty", loyalty.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new XElement("metatype", metatype ?? string.Empty),
+            new XElement("gender"),
+            new XElement("age"),
+            new XElement("contacttype"),
+            new XElement("preferredpayment"),
+            new XElement("hobbiesvice"),
+            new XElement("personallife"),
+            new XElement("type", "Contact"),
+            new XElement("file"),
+            new XElement("relative"),
+            new XElement("notes"),
+            new XElement("notesColor", "Black"),
+            new XElement("groupname"),
+            new XElement("colour", "0"),
+            new XElement("group", group ? "True" : "False"),
+            new XElement("family", "False"),
+            new XElement("blackmail", "False"),
+            new XElement("free", "False"),
+            new XElement("groupenabled", "False"),
+            new XElement("guid", Guid.NewGuid().ToString("D")));
+        container.Add(contact);
+        return new CharacterNode(contact);
+    }
+
     public string NameOf(string guid)
     {
         if (_character == null || string.IsNullOrEmpty(guid))
