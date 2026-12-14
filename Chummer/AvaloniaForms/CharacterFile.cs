@@ -102,6 +102,7 @@ public sealed class CharacterFile
     public string Notes => Field("notes");
     public string GameNotes => Field("gamenotes");
     public string Karma => Field("karma");
+    public string SpellLimit => Field("spelllimit");
     public string TotalAttributes => Field("totalattributes");
     public string TotalSpecial => Field("totalspecial");
     public string SkillPointsMaximum => ChildField("newskills", "skillptsmax");
@@ -189,6 +190,42 @@ public sealed class CharacterFile
                 return id.Parent?.Element("name")?.Value ?? string.Empty;
         }
         return string.Empty;
+    }
+
+    public CharacterNode AddSpell(string id, string name, string descriptors, string category, string type, string range, string damage, string duration, string dv, string useSkill, bool limited, bool extended, bool customExtended, bool alchemical, string source, string page, string extra)
+    {
+        if (_character == null)
+            return null;
+        XElement container = _character.Element("spells");
+        if (container == null)
+            _character.Add(container = new XElement("spells"));
+        XElement spell = new XElement("spell",
+            new XElement("sourceid", id ?? string.Empty),
+            new XElement("guid", Guid.NewGuid().ToString("D")),
+            new XElement("name", name ?? string.Empty),
+            new XElement("descriptors", descriptors ?? string.Empty),
+            new XElement("category", category ?? string.Empty),
+            new XElement("type", type ?? string.Empty),
+            new XElement("range", range ?? string.Empty),
+            new XElement("damage", damage ?? string.Empty),
+            new XElement("duration", duration ?? string.Empty),
+            new XElement("dv", dv ?? string.Empty),
+            new XElement("useskill", useSkill ?? string.Empty),
+            new XElement("limited", limited ? "True" : "False"),
+            new XElement("extended", extended ? "True" : "False"),
+            new XElement("customextended", customExtended ? "True" : "False"),
+            new XElement("alchemical", alchemical ? "True" : "False"),
+            new XElement("source", source ?? string.Empty),
+            new XElement("page", page ?? string.Empty),
+            new XElement("extra", extra ?? string.Empty),
+            new XElement("notes"),
+            new XElement("notesColor", "Black"),
+            new XElement("freebonus", "False"),
+            new XElement("barehandedadept", "False"),
+            new XElement("improvementsource", "Spell"),
+            new XElement("grade", "0"));
+        container.Add(spell);
+        return new CharacterNode(spell);
     }
 
     public CharacterNode AddQuality(string id, string name, string extra, int karma, string category, string source, string page, bool contribute)

@@ -73,12 +73,15 @@
       <TabItem Header="Martial Arts">
         <ListBox x:Name="MartialArtList"/>
       </TabItem>
-      <TabItem Header="Spells">
+      <TabItem Header="Spells, Spirits, Foci">
         <DockPanel>
           <TextBlock x:Name="MentorLine" DockPanel.Dock="Top" Margin="0,0,0,6"/>
           <TabControl>
             <TabItem Header="Spells">
-              <ListBox x:Name="SpellList"/>
+              <DockPanel>
+                <Button x:Name="AddSpell" DockPanel.Dock="Top" Content="Add Spell" HorizontalAlignment="Left" Margin="0,0,0,8"/>
+                <ListBox x:Name="SpellList"/>
+              </DockPanel>
             </TabItem>
             <TabItem Header="Spirits">
               <ListBox x:Name="SpiritList"/>

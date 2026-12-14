@@ -315,12 +315,7 @@ public partial class CharacterWindow : Window
         }
         List(this, "MartialArtList").ItemsSource = martialArts;
 
-        List<string> spells = new List<string>();
-        AddGrouped(spells, character.Spells, "category", new[]
-        {
-            "Combat", "Detection", "Health", "Illusion", "Manipulation", "Enchantments", "Rituals"
-        }, (lines, spell, indent) => lines.Add(indent + Join(spell, "extra" , "type", "range", "damage", "duration", "dv")));
-        List(this, "SpellList").ItemsSource = spells;
+        ShowSpells(character, SpendKarma);
         StringBuilder mentors = new StringBuilder();
         foreach (CharacterNode mentor in character.MentorSpirits)
         {
@@ -2108,6 +2103,427 @@ public partial class CharacterWindow : Window
         panel.Children.Add(close);
         dialog.Content = panel;
         await dialog.ShowDialog<object>(this);
+    }
+
+    private sealed class SpellInfo
+    {
+        public string Id = string.Empty;
+        public string Name = string.Empty;
+        public string Category = string.Empty;
+        public string Source = string.Empty;
+        public string Page = string.Empty;
+        public string Type = string.Empty;
+        public string Range = string.Empty;
+        public string Damage = string.Empty;
+        public string Duration = string.Empty;
+        public string Drain = string.Empty;
+        public string Descriptors = string.Empty;
+        public string UseSkill = string.Empty;
+        public bool SelectAttribute;
+        public bool SelectText;
+        public List<string> ExcludedAttributes = new List<string>();
+
+        public override string ToString()
+        {
+            return Name;
+        }
+    }
+
+    private sealed class SpellChoice
+    {
+        public SpellInfo Spell;
+        public bool Limited;
+        public bool Extended;
+        public bool Alchemical;
+    }
+
+    private sealed class SpellRow
+    {
+        public bool Header;
+        public string Text = string.Empty;
+        public CharacterNode Spell;
+    }
+
+    private static List<SpellInfo> _spellData;
+
+    private void ShowSpells(CharacterFile character, Action<int> spendKarma)
+    {
+        ListBox list = this.FindControl<ListBox>("SpellList");
+        list.ItemTemplate = new FuncDataTemplate<SpellRow>((item, _) =>
+        {
+            if (item == null)
+                return new Panel();
+            if (item.Header)
+                return new TextBlock { Text = item.Text, FontWeight = FontWeight.Bold, Margin = new Thickness(0, 8, 0, 2) };
+            Grid grid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,72") };
+            AddCell(grid, new TextBlock { Text = SpellText(item.Spell), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap }, 0);
+            CharacterNode captured = item.Spell;
+            Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
+            remove.Click += (_, __) =>
+            {
+                int before = character.Created ? 0 : SpellKarmaTotal(character);
+                bool refund = captured.Field("grade") == "0" && captured.Field("freebonus") != "True";
+                if (captured.Element.Parent != null)
+                    captured.Element.Remove();
+                if (character.Created)
+                {
+                    if (refund)
+                        spendKarma(-5);
+                }
+                else
+                    spendKarma(SpellKarmaTotal(character) - before);
+                BindSpells(list, character);
+            };
+            AddCell(grid, remove, 1);
+            return grid;
+        });
+        BindSpells(list, character);
+        Button add = this.FindControl<Button>("AddSpell");
+        add.Click += async (_, __) =>
+        {
+            SpellChoice chosen = await AskSpell(character);
+            if (chosen == null)
+                return;
+            string extra = string.Empty;
+            if (chosen.Spell.SelectAttribute)
+            {
+                extra = await AskAttribute(character, chosen.Spell);
+                if (extra == null)
+                    return;
+            }
+            else if (chosen.Spell.SelectText)
+            {
+                extra = await AskText("Spell", chosen.Spell.Name);
+                if (extra == null)
+                    return;
+            }
+            bool customExtended = chosen.Extended && chosen.Spell.Descriptors.IndexOf("Extended Area", StringComparison.OrdinalIgnoreCase) < 0;
+            int before = character.Created ? 0 : SpellKarmaTotal(character);
+            if (character.AddSpell(chosen.Spell.Id, chosen.Spell.Name, chosen.Spell.Descriptors, chosen.Spell.Category, chosen.Spell.Type, chosen.Spell.Range, chosen.Spell.Damage, chosen.Spell.Duration, chosen.Spell.Drain, chosen.Spell.UseSkill, chosen.Limited, chosen.Extended, customExtended, chosen.Alchemical, chosen.Spell.Source, chosen.Spell.Page, extra) == null)
+                return;
+            if (character.Created)
+                spendKarma(5);
+            else
+                spendKarma(SpellKarmaTotal(character) - before);
+            BindSpells(list, character);
+        };
+    }
+
+    private static void BindSpells(ListBox list, CharacterFile character)
+    {
+        string[] order = { "Combat", "Detection", "Health", "Illusion", "Manipulation", "Enchantments", "Rituals" };
+        AvaloniaList<SpellRow> items = new AvaloniaList<SpellRow>();
+        List<CharacterNode> remaining = new List<CharacterNode>(character.Spells);
+        foreach (string category in order)
+            AddSpellGroup(items, remaining, category);
+        while (remaining.Count > 0)
+        {
+            string category = remaining[0].Field("category");
+            AddSpellGroup(items, remaining, category.Length == 0 ? "Other" : category);
+        }
+        list.ItemsSource = items;
+    }
+
+    private static void AddSpellGroup(AvaloniaList<SpellRow> items, List<CharacterNode> remaining, string category)
+    {
+        List<CharacterNode> matched = new List<CharacterNode>();
+        for (int i = remaining.Count - 1; i >= 0; i--)
+        {
+            string spellCategory = remaining[i].Field("category");
+            if (category == "Other")
+            {
+                if (spellCategory.Length > 0)
+                    continue;
+            }
+            else if (spellCategory != category)
+            {
+                continue;
+            }
+            matched.Add(remaining[i]);
+            remaining.RemoveAt(i);
+        }
+        if (matched.Count == 0)
+            return;
+        matched.Sort((left, right) => string.Compare(SpellText(left), SpellText(right), StringComparison.CurrentCultureIgnoreCase));
+        items.Add(new SpellRow { Header = true, Text = category });
+        foreach (CharacterNode spell in matched)
+            items.Add(new SpellRow { Spell = spell });
+    }
+
+    private static string SpellText(CharacterNode spell)
+    {
+        StringBuilder line = new StringBuilder(spell.Field("name"));
+        string extra = spell.Field("extra");
+        if (extra.Length > 0)
+        {
+            string shown = AttributeName(extra);
+            line.Append(" (");
+            line.Append(shown.Length == 0 ? extra : shown);
+            line.Append(')');
+        }
+        if (spell.Field("limited") == "True")
+            line.Append(" (Limited)");
+        if (spell.Field("extended") == "True")
+            line.Append(" (Extended)");
+        if (spell.Field("alchemical") == "True")
+            line.Append(" (Alchemical)");
+        foreach (string field in new[] { "type", "range", "damage", "duration", "dv" })
+        {
+            string value = spell.Field(field);
+            if (value.Length == 0)
+                continue;
+            line.Append("  ");
+            line.Append(value);
+        }
+        return line.ToString();
+    }
+
+    private static int SpellKarmaTotal(CharacterFile character)
+    {
+        int spells = 0;
+        int rituals = 0;
+        int preparations = 0;
+        foreach (CharacterNode spell in character.Spells)
+        {
+            if (spell.Field("grade") != "0" && spell.Field("grade").Length > 0)
+                continue;
+            if (spell.Field("freebonus") == "True")
+                continue;
+            if (spell.Field("alchemical") == "True")
+                preparations++;
+            else if (spell.Field("category") == "Rituals")
+                rituals++;
+            else
+                spells++;
+        }
+        int pool = Count(character.SpellLimit);
+        int paid = Math.Max(0, spells - pool);
+        pool = Math.Max(0, pool - spells);
+        paid += Math.Max(0, rituals - pool);
+        pool = Math.Max(0, pool - rituals);
+        paid += Math.Max(0, preparations - pool);
+        return paid * 5;
+    }
+
+    private static void LoadSpellData()
+    {
+        if (_spellData != null)
+            return;
+        _spellData = new List<SpellInfo>();
+        string path = DataFilePath("spells.xml");
+        if (path.Length == 0)
+            return;
+        XElement root = XDocument.Load(path).Root;
+        if (root == null)
+            return;
+        Dictionary<string, string> skills = new Dictionary<string, string>();
+        XElement categories = root.Element("categories");
+        if (categories != null)
+        {
+            foreach (XElement category in categories.Elements("category"))
+            {
+                if (category.Value.Length == 0)
+                    continue;
+                skills[category.Value] = category.Attribute("useskill")?.Value ?? string.Empty;
+            }
+        }
+        XElement spells = root.Element("spells");
+        if (spells == null)
+            return;
+        foreach (XElement spell in spells.Elements("spell"))
+        {
+            string name = spell.Element("name")?.Value ?? string.Empty;
+            if (name.Length == 0)
+                continue;
+            string category = spell.Element("category")?.Value ?? string.Empty;
+            SpellInfo info = new SpellInfo
+            {
+                Id = spell.Element("id")?.Value ?? string.Empty,
+                Name = name,
+                Category = category,
+                Source = spell.Element("source")?.Value ?? string.Empty,
+                Page = spell.Element("page")?.Value ?? string.Empty,
+                Type = spell.Element("type")?.Value ?? string.Empty,
+                Range = spell.Element("range")?.Value ?? string.Empty,
+                Damage = spell.Element("damage")?.Value ?? string.Empty,
+                Duration = spell.Element("duration")?.Value ?? string.Empty,
+                Drain = spell.Element("dv")?.Value ?? string.Empty,
+                Descriptors = spell.Element("descriptor")?.Value ?? string.Empty,
+                UseSkill = spell.Element("useskill")?.Value ?? string.Empty
+            };
+            if (info.UseSkill.Length == 0 && skills.TryGetValue(category, out string skill))
+                info.UseSkill = skill;
+            XElement select = spell.Element("bonus")?.Element("selectattribute");
+            if (select != null)
+            {
+                info.SelectAttribute = true;
+                foreach (XElement excluded in select.Elements("excludeattribute"))
+                {
+                    if (excluded.Value.Length > 0)
+                        info.ExcludedAttributes.Add(excluded.Value);
+                }
+            }
+            info.SelectText = spell.Element("bonus")?.Element("selecttext") != null;
+            _spellData.Add(info);
+        }
+        _spellData.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.CurrentCultureIgnoreCase));
+    }
+
+    private async Task<SpellChoice> AskSpell(CharacterFile character)
+    {
+        LoadSpellData();
+        List<SpellInfo> available = new List<SpellInfo>();
+        foreach (SpellInfo spell in _spellData)
+        {
+            if (SpellTaken(character, spell))
+                continue;
+            available.Add(spell);
+        }
+        if (available.Count == 0)
+        {
+            await Tell("Nothing available to add.");
+            return null;
+        }
+        Window dialog = new Window
+        {
+            Title = "Spell",
+            Width = 480,
+            Height = 560,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        List<string> categories = new List<string>();
+        foreach (SpellInfo spell in available)
+        {
+            if (spell.Category.Length > 0 && !categories.Contains(spell.Category))
+                categories.Add(spell.Category);
+        }
+        categories.Sort(StringComparer.CurrentCultureIgnoreCase);
+        categories.Insert(0, "All");
+        ComboBox category = new ComboBox { ItemsSource = categories, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
+        TextBox filter = new TextBox { Watermark = "Filter" };
+        CheckBox limited = new CheckBox { Content = "Limited" };
+        CheckBox extended = new CheckBox { Content = "Extended" };
+        CheckBox alchemical = new CheckBox { Content = "Alchemical" };
+        ListBox choices = new ListBox();
+        void RefreshChoices()
+        {
+            string selected = category.SelectedItem as string ?? "All";
+            string text = filter.Text == null ? string.Empty : filter.Text.Trim();
+            List<SpellInfo> match = new List<SpellInfo>();
+            foreach (SpellInfo spell in available)
+            {
+                if (selected != "All" && spell.Category != selected)
+                    continue;
+                if (text.Length > 0 && spell.Name.IndexOf(text, StringComparison.OrdinalIgnoreCase) < 0)
+                    continue;
+                match.Add(spell);
+            }
+            choices.ItemsSource = match;
+        }
+        category.SelectionChanged += (_, __) => RefreshChoices();
+        filter.TextChanged += (_, __) => RefreshChoices();
+        RefreshChoices();
+        Button add = new Button { Content = "Add", MinWidth = 72 };
+        Button cancel = new Button { Content = "Cancel", MinWidth = 72 };
+        add.Click += (_, __) => dialog.Close(true);
+        cancel.Click += (_, __) => dialog.Close(false);
+        StackPanel flags = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+        flags.Children.Add(limited);
+        flags.Children.Add(extended);
+        flags.Children.Add(alchemical);
+        StackPanel top = new StackPanel { Spacing = 8, Margin = new Thickness(0, 0, 0, 8) };
+        top.Children.Add(category);
+        top.Children.Add(filter);
+        top.Children.Add(flags);
+        StackPanel buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Margin = new Thickness(0, 8, 0, 0) };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(add);
+        DockPanel panel = new DockPanel { Margin = new Thickness(12) };
+        DockPanel.SetDock(top, Dock.Top);
+        DockPanel.SetDock(buttons, Dock.Bottom);
+        panel.Children.Add(top);
+        panel.Children.Add(buttons);
+        panel.Children.Add(choices);
+        dialog.Content = panel;
+        object result = await dialog.ShowDialog<object>(this);
+        if (!(result is bool accepted) || !accepted || !(choices.SelectedItem is SpellInfo selectedSpell))
+            return null;
+        return new SpellChoice
+        {
+            Spell = selectedSpell,
+            Limited = limited.IsChecked == true,
+            Extended = extended.IsChecked == true,
+            Alchemical = alchemical.IsChecked == true
+        };
+    }
+
+    private static bool SpellTaken(CharacterFile character, SpellInfo spell)
+    {
+        if (spell.SelectText)
+            return false;
+        if (!spell.SelectAttribute)
+        {
+            foreach (CharacterNode owned in character.Spells)
+            {
+                if (owned.Field("name") == spell.Name || owned.Field("sourceid") == spell.Id && spell.Id.Length > 0)
+                    return true;
+            }
+            return false;
+        }
+        foreach (string abbrev in SpellAttributes(character, spell))
+        {
+            bool used = false;
+            foreach (CharacterNode owned in character.Spells)
+            {
+                if (owned.Field("name") != spell.Name && !(spell.Id.Length > 0 && owned.Field("sourceid") == spell.Id))
+                    continue;
+                if (owned.Field("extra") == abbrev)
+                    used = true;
+            }
+            if (!used)
+                return false;
+        }
+        return true;
+    }
+
+    private static List<string> SpellAttributes(CharacterFile character, SpellInfo spell)
+    {
+        string[] abbrevs = { "BOD", "AGI", "REA", "STR", "CHA", "INT", "LOG", "WIL", "EDG", "MAG", "RES", "DEP" };
+        List<string> allowed = new List<string>();
+        bool magic = character.Magician == "True" || character.Adept == "True";
+        foreach (string abbrev in abbrevs)
+        {
+            if (spell.ExcludedAttributes.Contains(abbrev))
+                continue;
+            if (abbrev == "MAG" && !magic)
+                continue;
+            if (abbrev == "RES" && character.Technomancer != "True")
+                continue;
+            if (abbrev == "DEP" && AttributeTotal(character, "DEP") <= 0)
+                continue;
+            allowed.Add(abbrev);
+        }
+        return allowed;
+    }
+
+    private async Task<string> AskAttribute(CharacterFile character, SpellInfo spell)
+    {
+        List<string> abbrevs = SpellAttributes(character, spell);
+        List<CatalogItem> choices = new List<CatalogItem>();
+        foreach (string abbrev in abbrevs)
+        {
+            bool used = false;
+            foreach (CharacterNode owned in character.Spells)
+            {
+                if ((owned.Field("name") == spell.Name || spell.Id.Length > 0 && owned.Field("sourceid") == spell.Id) && owned.Field("extra") == abbrev)
+                    used = true;
+            }
+            if (used)
+                continue;
+            choices.Add(new CatalogItem { Name = AttributeName(abbrev), Id = abbrev });
+        }
+        CatalogItem chosen = await AskCatalog("Attribute", choices);
+        return chosen == null ? null : chosen.Id;
     }
 
     private sealed class QualityInfo
