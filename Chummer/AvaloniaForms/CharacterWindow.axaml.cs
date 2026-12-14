@@ -4155,6 +4155,7 @@ public partial class CharacterWindow : Window
                 total -= PurchasePrice(PurchaseKind.Vehicle, vehicle);
             total -= VehicleModRefund(vehicle);
             total -= WeaponMountRefund(vehicle);
+            total -= VehicleGearRefund(vehicle);
         }
         foreach (CharacterNode drug in character.Drugs)
             total -= PurchasePrice(PurchaseKind.Drug, drug);
@@ -7249,7 +7250,17 @@ public partial class CharacterWindow : Window
         public string MaxRating = string.Empty;
         public string Source = string.Empty;
         public string Page = string.Empty;
+        public string AmmoFor = string.Empty;
         public bool NeedsExtra;
+    }
+
+    private sealed class GearChoice
+    {
+        public GearInfo Item;
+        public int Rating;
+        public string Extra = string.Empty;
+        public string Cost = string.Empty;
+        public decimal Quantity = 1;
     }
 
     private sealed class GearRow
@@ -7294,100 +7305,107 @@ public partial class CharacterWindow : Window
         BindGears(list, character);
         this.FindControl<Button>("AddGear").Click += async (_, __) =>
         {
-            LoadGear();
-            List<CatalogItem> categories = new List<CatalogItem>();
-            foreach (string category in _gearCategories)
-            {
-                bool any = false;
-                foreach (GearInfo info in _gear)
-                {
-                    if (info.Category == category)
-                    {
-                        any = true;
-                        break;
-                    }
-                }
-                if (any)
-                    categories.Add(new CatalogItem { Name = category });
-            }
-            CatalogItem categoryChoice = await AskCatalog("Category", categories);
-            if (categoryChoice == null)
+            GearChoice choice = await AskGear();
+            if (choice == null)
                 return;
-            List<CatalogItem> choices = new List<CatalogItem>();
+            GearInfo selected = choice.Item;
+            decimal costFor = selected.CostFor <= 0 ? 1 : selected.CostFor;
+            CharacterNode added = character.AddGear(selected.Id, selected.Name, selected.Category, choice.Rating, selected.MinRating, selected.MaxRating, choice.Quantity, costFor, choice.Cost, selected.Capacity, selected.ArmorCapacity, selected.Avail, selected.Weight, choice.Extra, selected.Source, selected.Page);
+            if (added == null)
+                return;
+            SpendNuyen(character, -GearNuyen(added), refresh);
+            BindGears(list, character);
+        };
+    }
+
+    private async Task<GearChoice> AskGear()
+    {
+        LoadGear();
+        List<CatalogItem> categories = new List<CatalogItem>();
+        foreach (string category in _gearCategories)
+        {
+            bool any = false;
             foreach (GearInfo info in _gear)
             {
-                if (info.Category != categoryChoice.Name)
-                    continue;
-                choices.Add(new CatalogItem { Id = info.Id, Name = info.Name, Source = info.Source, Page = info.Page });
-            }
-            choices.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.CurrentCultureIgnoreCase));
-            CatalogItem chosen = await AskCatalog("Gear", choices);
-            if (chosen == null)
-                return;
-            GearInfo selected = null;
-            foreach (GearInfo info in _gear)
-            {
-                if (info.Id == chosen.Id)
+                if (info.Category == category)
                 {
-                    selected = info;
+                    any = true;
                     break;
                 }
             }
-            if (selected == null)
-                return;
-            int rating = 0;
-            int maxRating = Count(selected.MaxRating);
-            if (maxRating > 0)
+            if (any)
+                categories.Add(new CatalogItem { Name = category });
+        }
+        CatalogItem categoryChoice = await AskCatalog("Category", categories);
+        if (categoryChoice == null)
+            return null;
+        List<CatalogItem> choices = new List<CatalogItem>();
+        foreach (GearInfo info in _gear)
+        {
+            if (info.Category != categoryChoice.Name)
+                continue;
+            choices.Add(new CatalogItem { Id = info.Id, Name = info.Name, Source = info.Source, Page = info.Page });
+        }
+        choices.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.CurrentCultureIgnoreCase));
+        CatalogItem chosen = await AskCatalog("Gear", choices);
+        if (chosen == null)
+            return null;
+        GearInfo selected = null;
+        foreach (GearInfo info in _gear)
+        {
+            if (info.Id == chosen.Id)
             {
-                int minRating = Count(selected.MinRating);
-                if (minRating <= 0)
-                    minRating = 1;
-                decimal? picked = await AskNumber("Rating", selected.Name, minRating, maxRating, minRating, true);
-                if (!picked.HasValue)
-                    return;
-                rating = (int)picked.Value;
+                selected = info;
+                break;
             }
-            string extra = string.Empty;
-            if (selected.NeedsExtra)
+        }
+        if (selected == null)
+            return null;
+        int rating = 0;
+        int maxRating = Count(selected.MaxRating);
+        if (maxRating > 0)
+        {
+            int minRating = Count(selected.MinRating);
+            if (minRating <= 0)
+                minRating = 1;
+            decimal? picked = await AskNumber("Rating", selected.Name, minRating, maxRating, minRating, true);
+            if (!picked.HasValue)
+                return null;
+            rating = (int)picked.Value;
+        }
+        string extra = string.Empty;
+        if (selected.NeedsExtra)
+        {
+            extra = await AskText("Gear", selected.Name);
+            if (extra == null)
+                return null;
+        }
+        string cost = selected.Cost;
+        if (cost.StartsWith("Variable(", StringComparison.Ordinal) && cost.EndsWith(")"))
+        {
+            string span = cost.Substring("Variable(".Length, cost.Length - "Variable(".Length - 1);
+            int hyphen = span.IndexOf('-');
+            decimal minimum = 0;
+            decimal maximum = 1000000;
+            if (hyphen >= 0)
             {
-                extra = await AskText("Gear", selected.Name);
-                if (extra == null)
-                    return;
+                minimum = DecimalOf(span.Substring(0, hyphen));
+                maximum = DecimalOf(span.Substring(hyphen + 1));
             }
-            string cost = selected.Cost;
-            if (cost.StartsWith("Variable(", StringComparison.Ordinal) && cost.EndsWith(")"))
-            {
-                string span = cost.Substring("Variable(".Length, cost.Length - "Variable(".Length - 1);
-                int hyphen = span.IndexOf('-');
-                decimal minimum = 0;
-                decimal maximum = 1000000;
-                if (hyphen >= 0)
-                {
-                    minimum = DecimalOf(span.Substring(0, hyphen));
-                    maximum = DecimalOf(span.Substring(hyphen + 1));
-                }
-                else
-                    minimum = DecimalOf(span);
-                if (maximum > 1000000)
-                    maximum = 1000000;
-                decimal? picked = await AskNumber("Cost", selected.Name, minimum, maximum, minimum, false);
-                if (!picked.HasValue)
-                    return;
-                cost = PointText(picked.Value);
-            }
-            decimal costFor = selected.CostFor <= 0 ? 1 : selected.CostFor;
-            decimal? quantity = await AskNumber("Quantity", selected.Name, 1, 10000, costFor, false);
-            if (!quantity.HasValue)
-                return;
-            if (character.AddGear(selected.Id, selected.Name, selected.Category, rating, selected.MinRating, selected.MaxRating, quantity.Value, costFor, cost, selected.Capacity, selected.ArmorCapacity, selected.Avail, selected.Weight, extra, selected.Source, selected.Page) == null)
-                return;
-            CharacterNode added = null;
-            foreach (CharacterNode gear in character.Gears)
-                added = gear;
-            if (added != null)
-                SpendNuyen(character, -GearNuyen(added), refresh);
-            BindGears(list, character);
-        };
+            else
+                minimum = DecimalOf(span);
+            if (maximum > 1000000)
+                maximum = 1000000;
+            decimal? picked = await AskNumber("Cost", selected.Name, minimum, maximum, minimum, false);
+            if (!picked.HasValue)
+                return null;
+            cost = PointText(picked.Value);
+        }
+        decimal costFor = selected.CostFor <= 0 ? 1 : selected.CostFor;
+        decimal? quantity = await AskNumber("Quantity", selected.Name, 1, 10000, costFor, false);
+        if (!quantity.HasValue)
+            return null;
+        return new GearChoice { Item = selected, Rating = rating, Extra = extra, Cost = cost, Quantity = quantity.Value };
     }
 
     private static void BindGears(ListBox list, CharacterFile character)
@@ -7527,7 +7545,8 @@ public partial class CharacterWindow : Window
                 MinRating = gear.Element("minrating")?.Value ?? string.Empty,
                 MaxRating = gear.Element("rating")?.Value ?? string.Empty,
                 Source = gear.Element("source")?.Value ?? string.Empty,
-                Page = gear.Element("page")?.Value ?? string.Empty
+                Page = gear.Element("page")?.Value ?? string.Empty,
+                AmmoFor = gear.Element("ammoforweapontype")?.Value ?? string.Empty
             };
             if (info.CostFor <= 0)
                 info.CostFor = 1;
@@ -8146,6 +8165,8 @@ public partial class CharacterWindow : Window
                     text.Children.Add(VehicleModLine(character, captured, mod, list, refresh));
                 foreach (CharacterNode mount in captured.Children("weaponmounts", "weaponmount"))
                     text.Children.Add(WeaponMountLine(character, captured, mount, list, refresh));
+                foreach (CharacterNode gear in captured.Children("gears", "gear"))
+                    text.Children.Add(VehicleGearLine(character, gear, list, refresh));
                 string extra = VehicleExtraText(captured);
                 if (extra.Length > 0)
                     text.Children.Add(new TextBlock { Text = extra, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
@@ -8212,9 +8233,12 @@ public partial class CharacterWindow : Window
                 addVehicleMod.Click += async (_, __) => await PickVehicleMod(character, captured, list, refresh);
                 Button addMount = new Button { Content = "Mount", VerticalAlignment = VerticalAlignment.Center };
                 addMount.Click += async (_, __) => await PickWeaponMount(character, captured, list, refresh);
+                Button addGear = new Button { Content = "Gear", VerticalAlignment = VerticalAlignment.Center };
+                addGear.Click += async (_, __) => await PickVehicleGear(character, captured, list, refresh);
                 StackPanel mountButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 0, 8, 0) };
                 mountButtons.Children.Add(addVehicleMod);
                 mountButtons.Children.Add(addMount);
+                mountButtons.Children.Add(addGear);
                 AddCell(grid, mountButtons, 1);
                 removeColumn = 2;
             }
@@ -8230,6 +8254,7 @@ public partial class CharacterWindow : Window
                 {
                     nuyen += VehicleModRefund(captured);
                     nuyen += WeaponMountRefund(captured);
+                    nuyen += VehicleGearRefund(captured);
                 }
                 if (captured.Element.Parent != null)
                     captured.Element.Remove();
@@ -9547,11 +9572,87 @@ public partial class CharacterWindow : Window
     private static string VehicleExtraText(CharacterNode vehicle)
     {
         StringBuilder text = new StringBuilder();
-        foreach (CharacterNode gear in vehicle.Children("gears", "gear"))
-            AppendChild(text, GearText(gear));
         foreach (CharacterNode weapon in vehicle.Children("weapons", "weapon"))
             AppendChild(text, weapon.Field("name"));
         return text.ToString();
+    }
+
+    private static Control VehicleGearLine(CharacterFile character, CharacterNode gear, ListBox list, Action refresh)
+    {
+        bool included = gear.Field("included") == "True";
+        StackPanel body = new StackPanel { Margin = new Thickness(16, 2, 0, 0) };
+        string nested = GearChildren(gear, "    ");
+        if (included)
+        {
+            body.Children.Add(new TextBlock { Text = GearText(gear), TextWrapping = TextWrapping.Wrap });
+            if (nested.Length > 0)
+                body.Children.Add(new TextBlock { Text = nested, TextWrapping = TextWrapping.Wrap });
+            return body;
+        }
+        Grid row = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,72") };
+        StackPanel text = new StackPanel();
+        text.Children.Add(new TextBlock { Text = GearText(gear), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+        if (nested.Length > 0)
+            text.Children.Add(new TextBlock { Text = nested, TextWrapping = TextWrapping.Wrap });
+        AddCell(row, text, 0);
+        Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
+        CharacterNode captured = gear;
+        remove.Click += (_, __) =>
+        {
+            decimal nuyen = CreationGear(captured);
+            if (captured.Element.Parent != null)
+                captured.Element.Remove();
+            SpendNuyen(character, nuyen, refresh);
+            BindPurchases(list, character, PurchaseKind.Vehicle);
+        };
+        AddCell(row, remove, 1);
+        body.Children.Add(row);
+        return body;
+    }
+
+    private async Task PickVehicleGear(CharacterFile character, CharacterNode vehicle, ListBox list, Action refresh)
+    {
+        GearChoice choice = await AskGear();
+        if (choice == null)
+            return;
+        GearInfo selected = choice.Item;
+        CharacterNode existing = MatchingVehicleAmmo(vehicle, selected, choice.Extra, choice.Rating, choice.Cost);
+        if (existing != null)
+        {
+            decimal before = GearNuyen(existing);
+            decimal qty = DecimalOf(existing.Field("qty"));
+            if (qty == 0)
+                qty = 1;
+            existing.SetField("qty", PointText(qty + choice.Quantity));
+            SpendNuyen(character, before - GearNuyen(existing), refresh);
+            BindPurchases(list, character, PurchaseKind.Vehicle);
+            return;
+        }
+        decimal costFor = selected.CostFor <= 0 ? 1 : selected.CostFor;
+        CharacterNode added = character.AddVehicleGear(vehicle, selected.Id, selected.Name, selected.Category, choice.Rating, selected.MinRating, selected.MaxRating, choice.Quantity, costFor, choice.Cost, selected.Capacity, selected.ArmorCapacity, selected.Avail, selected.Weight, choice.Extra, selected.Source, selected.Page, selected.AmmoFor);
+        if (added == null)
+            return;
+        SpendNuyen(character, -CreationGear(added), refresh);
+        BindPurchases(list, character, PurchaseKind.Vehicle);
+    }
+
+    private static CharacterNode MatchingVehicleAmmo(CharacterNode vehicle, GearInfo selected, string extra, int rating, string cost)
+    {
+        if (selected.Category != "Ammunition" && selected.AmmoFor.Length == 0)
+            return null;
+        foreach (CharacterNode gear in vehicle.Children("gears", "gear"))
+        {
+            if (gear.Field("included") == "True")
+                continue;
+            if (gear.Field("category") != "Ammunition" && gear.Field("ammoforweapontype").Length == 0)
+                continue;
+            if (gear.Field("sourceid") != selected.Id || gear.Field("extra") != extra || gear.Field("cost") != cost)
+                continue;
+            if ((int)DecimalOf(gear.Field("rating")) != rating)
+                continue;
+            return gear;
+        }
+        return null;
     }
 
     private static void LoadWeaponMounts(XElement root)
@@ -10797,6 +10898,14 @@ public partial class CharacterWindow : Window
                 continue;
             total += VehicleModPrice(vehicle, mod);
         }
+        return total;
+    }
+
+    private static decimal VehicleGearRefund(CharacterNode vehicle)
+    {
+        decimal total = 0;
+        foreach (CharacterNode gear in vehicle.Children("gears", "gear"))
+            total += CreationGear(gear);
         return total;
     }
 
