@@ -361,13 +361,299 @@ public partial class CharacterWindow : Window
         ShowCharacterInfo(character, RefreshIdentity, RefreshFooter);
         ShowExpenses(character, SpendKarma, RefreshFooter);
 
-        List<string> weeks = new List<string>();
-        foreach (CharacterNode week in character.Calendar)
-            weeks.Add(week.Field("year") + " week " + week.Field("week") + "  " + week.Field("notes"));
-        List(this, "CalendarList").ItemsSource = weeks;
+        ShowCalendar(character);
 
         ShowSustained(character);
         ShowMagicPages(character);
+    }
+
+    private void ShowCalendar(CharacterFile character)
+    {
+        ListBox list = this.FindControl<ListBox>("CalendarList");
+        Button changeStart = this.FindControl<Button>("ChangeStartWeek");
+        list.ItemTemplate = new FuncDataTemplate<CharacterNode>((item, _) =>
+        {
+            if (item == null)
+                return new Panel();
+            Grid grid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,72") };
+            StackPanel text = new StackPanel { Spacing = 4 };
+            text.Children.Add(new TextBlock { Text = CalendarLabel(item), FontWeight = FontWeight.Bold, VerticalAlignment = VerticalAlignment.Center });
+            TextBox notes = new TextBox
+            {
+                Text = item.Field("notes"),
+                AcceptsReturn = true,
+                TextWrapping = TextWrapping.Wrap,
+                MinHeight = 64
+            };
+            notes.TextChanged += (_, __) =>
+            {
+                string next = XmlText(notes.Text);
+                if (next == item.Field("notes"))
+                    return;
+                item.SetField("notes", next);
+            };
+            text.Children.Add(notes);
+            AddCell(grid, text, 0);
+            CharacterNode captured = item;
+            Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Top };
+            remove.Click += (_, __) =>
+            {
+                if (captured.Element != null)
+                    captured.Element.Remove();
+                BindCalendar(list, changeStart, character);
+            };
+            AddCell(grid, remove, 1);
+            return grid;
+        });
+        BindCalendar(list, changeStart, character);
+        this.FindControl<Button>("AddWeek").Click += (_, __) => AddCalendarWeek(list, changeStart, character);
+        changeStart.Click += async (_, __) =>
+        {
+            CharacterNode start = OldestWeek(character);
+            if (start == null)
+                return;
+            int year = Count(start.Field("year"));
+            int week = Count(start.Field("week"));
+            if (week < 1)
+                week = 1;
+            (int Year, int Week)? chosen = await AskCalendarStart(year, week);
+            if (!chosen.HasValue)
+                return;
+            int diff = WeekDistance(year, week, chosen.Value.Year, chosen.Value.Week);
+            if (diff == 0)
+                return;
+            foreach (CharacterNode entry in character.Calendar)
+            {
+                int entryYear = Count(entry.Field("year"));
+                int entryWeek = Count(entry.Field("week")) + diff;
+                NormalizeWeek(ref entryYear, ref entryWeek);
+                entry.SetField("year", entryYear.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                entry.SetField("week", entryWeek.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+            BindCalendar(list, changeStart, character);
+        };
+    }
+
+    private async void AddCalendarWeek(ListBox list, Button changeStart, CharacterFile character)
+    {
+        int year;
+        int week;
+        CharacterNode latest = NewestWeek(character);
+        if (latest == null)
+        {
+            int startYear = DateTime.UtcNow.Year + 62;
+            (int Year, int Week)? chosen = await AskCalendarStart(startYear, 1);
+            if (!chosen.HasValue)
+                return;
+            year = chosen.Value.Year;
+            week = chosen.Value.Week;
+        }
+        else
+        {
+            year = Count(latest.Field("year"));
+            week = Count(latest.Field("week")) + 1;
+            NormalizeWeek(ref year, ref week);
+        }
+        character.AddCalendarWeek(year, week);
+        BindCalendar(list, changeStart, character);
+    }
+
+    private static void BindCalendar(ListBox list, Button changeStart, CharacterFile character)
+    {
+        List<CharacterNode> weeks = new List<CharacterNode>();
+        foreach (CharacterNode week in character.Calendar)
+            weeks.Add(week);
+        weeks.Sort(CompareWeeks);
+        list.ItemsSource = weeks;
+        changeStart.IsEnabled = weeks.Count > 0;
+    }
+
+    private static int CompareWeeks(CharacterNode left, CharacterNode right)
+    {
+        int year = Count(right.Field("year")).CompareTo(Count(left.Field("year")));
+        if (year != 0)
+            return year;
+        return Count(right.Field("week")).CompareTo(Count(left.Field("week")));
+    }
+
+    private static CharacterNode NewestWeek(CharacterFile character)
+    {
+        CharacterNode newest = null;
+        foreach (CharacterNode week in character.Calendar)
+        {
+            if (newest == null || CompareWeeks(week, newest) < 0)
+                newest = week;
+        }
+        return newest;
+    }
+
+    private static CharacterNode OldestWeek(CharacterFile character)
+    {
+        CharacterNode oldest = null;
+        foreach (CharacterNode week in character.Calendar)
+        {
+            if (oldest == null || CompareWeeks(week, oldest) > 0)
+                oldest = week;
+        }
+        return oldest;
+    }
+
+    private static string CalendarLabel(CharacterNode week)
+    {
+        int year = Count(week.Field("year"));
+        int number = Count(week.Field("week"));
+        return year.ToString(System.Globalization.CultureInfo.InvariantCulture) + "-W" + number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private static int WeeksInYear(int year)
+    {
+        if (year < 1 || year > 9999)
+            return 52;
+        return System.Globalization.ISOWeek.GetWeeksInYear(year);
+    }
+
+    private static void NormalizeWeek(ref int year, ref int week)
+    {
+        if (year == 0)
+            year = 1;
+        while (week < 1)
+        {
+            year--;
+            if (year == 0)
+                year = -1;
+            week += WeeksInYear(year);
+        }
+        int weeks = WeeksInYear(year);
+        while (week > weeks)
+        {
+            week -= weeks;
+            year++;
+            if (year == 0)
+                year = 1;
+            weeks = WeeksInYear(year);
+        }
+    }
+
+    private static int WeekDistance(int fromYear, int fromWeek, int toYear, int toWeek)
+    {
+        int diff = toWeek - fromWeek;
+        int year = fromYear;
+        while (year != toYear)
+        {
+            if (toYear > fromYear)
+            {
+                diff += WeeksInYear(year);
+                year++;
+                if (year == 0)
+                    year = 1;
+            }
+            else
+            {
+                year--;
+                if (year == 0)
+                    year = -1;
+                diff -= WeeksInYear(year);
+            }
+        }
+        return diff;
+    }
+
+    private async Task<(int Year, int Week)?> AskCalendarStart(int year, int week)
+    {
+        if (year < 2000)
+            year = 2000;
+        if (year > 9000)
+            year = 9000;
+        int weeks = WeeksInYear(year);
+        if (week < 1)
+            week = 1;
+        if (week > weeks)
+            week = weeks;
+        Window dialog = new Window
+        {
+            Title = "Calendar",
+            Width = 420,
+            Height = 220,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            CanResize = false
+        };
+        NumericUpDown yearBox = new NumericUpDown
+        {
+            Minimum = 2000,
+            Maximum = 9000,
+            Value = year,
+            Increment = 1,
+            FormatString = "0",
+            MinWidth = 88
+        };
+        NumericUpDown weekBox = new NumericUpDown
+        {
+            Minimum = 1,
+            Maximum = weeks,
+            Value = week,
+            Increment = 1,
+            FormatString = "0",
+            MinWidth = 88
+        };
+        TextBlock span = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        bool updating = false;
+        void RefreshSpan()
+        {
+            if (updating)
+                return;
+            updating = true;
+            try
+            {
+                int shownYear = yearBox.Value.HasValue ? (int)yearBox.Value.Value : year;
+                if (shownYear < 1)
+                    shownYear = 1;
+                int shownWeeks = WeeksInYear(shownYear);
+                int shownWeek = weekBox.Value.HasValue ? (int)weekBox.Value.Value : 1;
+                if (shownWeek > shownWeeks)
+                {
+                    shownWeek = shownWeeks;
+                    weekBox.Value = shownWeek;
+                }
+                if (weekBox.Maximum != shownWeeks)
+                    weekBox.Maximum = shownWeeks;
+                DateTime start = System.Globalization.ISOWeek.ToDateTime(shownYear, shownWeek, DayOfWeek.Monday);
+                DateTime end = start.AddDays(6);
+                span.Text = start.ToString("D") + " - " + end.ToString("D");
+            }
+            finally
+            {
+                updating = false;
+            }
+        }
+        yearBox.ValueChanged += (_, __) => RefreshSpan();
+        weekBox.ValueChanged += (_, __) => RefreshSpan();
+        RefreshSpan();
+        Button add = new Button { Content = "OK", MinWidth = 72 };
+        Button cancel = new Button { Content = "Cancel", MinWidth = 72 };
+        add.Click += (_, __) => dialog.Close(true);
+        cancel.Click += (_, __) => dialog.Close(false);
+        StackPanel buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(add);
+        StackPanel panel = new StackPanel { Margin = new Thickness(12), Spacing = 8 };
+        StackPanel yearLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        yearLine.Children.Add(new TextBlock { Text = "Year", VerticalAlignment = VerticalAlignment.Center, MinWidth = 48 });
+        yearLine.Children.Add(yearBox);
+        StackPanel weekLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        weekLine.Children.Add(new TextBlock { Text = "Week", VerticalAlignment = VerticalAlignment.Center, MinWidth = 48 });
+        weekLine.Children.Add(weekBox);
+        panel.Children.Add(yearLine);
+        panel.Children.Add(weekLine);
+        panel.Children.Add(span);
+        panel.Children.Add(buttons);
+        dialog.Content = panel;
+        object result = await dialog.ShowDialog<object>(this);
+        if (!(result is bool accepted) || !accepted || !yearBox.Value.HasValue || !weekBox.Value.HasValue)
+            return null;
+        int chosenYear = (int)yearBox.Value.Value;
+        int chosenWeek = (int)weekBox.Value.Value;
+        NormalizeWeek(ref chosenYear, ref chosenWeek);
+        return (chosenYear, chosenWeek);
     }
 
     private sealed class SustainChoice

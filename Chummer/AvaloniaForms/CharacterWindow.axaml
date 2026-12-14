@@ -277,7 +277,13 @@
         </Grid>
       </TabItem>
       <TabItem Header="Calendar">
-        <ListBox x:Name="CalendarList"/>
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+            <Button x:Name="AddWeek" Content="Add Week"/>
+            <Button x:Name="ChangeStartWeek" Content="Change Starting Date"/>
+          </StackPanel>
+          <ListBox x:Name="CalendarList"/>
+        </DockPanel>
       </TabItem>
       <TabItem Header="Sustained">
         <DockPanel>

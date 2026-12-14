@@ -551,6 +551,23 @@ public sealed class CharacterFile
         return new CharacterNode(item);
     }
 
+    public CharacterNode AddCalendarWeek(int year, int week)
+    {
+        if (_character == null)
+            return null;
+        XElement container = _character.Element("calendar");
+        if (container == null)
+            _character.Add(container = new XElement("calendar"));
+        XElement entry = new XElement("week",
+            new XElement("guid", Guid.NewGuid().ToString("D")),
+            new XElement("year", year.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new XElement("week", week.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new XElement("notes"),
+            new XElement("notesColor", "Black"));
+        container.Add(entry);
+        return new CharacterNode(entry);
+    }
+
     public string NameOf(string guid)
     {
         if (_character == null || string.IsNullOrEmpty(guid))
