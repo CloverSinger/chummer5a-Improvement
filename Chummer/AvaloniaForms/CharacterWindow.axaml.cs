@@ -339,17 +339,10 @@ public partial class CharacterWindow : Window
         });
 
         ShowGears(character, RefreshFooter);
-
-        List<string> armors = new List<string>();
-        AddLocated(armors, character.ArmorLocations, character.Armors, AddArmor);
-        List(this, "ArmorList").ItemsSource = armors;
-
-        List<string> weapons = new List<string>();
-        AddLocated(weapons, character.WeaponLocations, character.Weapons, AddWeapon);
-        List(this, "WeaponList").ItemsSource = weapons;
-
-        List(this, "DrugList").ItemsSource = Lines(character.Drugs);
-        List(this, "LifestyleList").ItemsSource = Lines(character.Lifestyles, "cost");
+        ShowPurchases(character, RefreshFooter, PurchaseKind.Armor);
+        ShowPurchases(character, RefreshFooter, PurchaseKind.Weapon);
+        ShowPurchases(character, RefreshFooter, PurchaseKind.Drug);
+        ShowPurchases(character, RefreshFooter, PurchaseKind.Lifestyle);
         List<string> vehicles = new List<string>();
         AddLocated(vehicles, character.VehicleLocations, character.Vehicles, AddVehicle);
         List(this, "VehicleList").ItemsSource = vehicles;
@@ -5663,6 +5656,592 @@ public partial class CharacterWindow : Window
             if (!_gearCategories.Contains(category))
                 _gearCategories.Add(category);
             _gear.Add(info);
+        }
+    }
+
+    private enum PurchaseKind { Armor, Weapon, Drug, Lifestyle }
+
+    private sealed class PurchaseItem
+    {
+        public string Id = string.Empty;
+        public string Name = string.Empty;
+        public string Category = string.Empty;
+        public string Cost = string.Empty;
+        public string Source = string.Empty;
+        public string Page = string.Empty;
+        public string Avail = string.Empty;
+        public string MinRating = string.Empty;
+        public string MaxRating = string.Empty;
+        public bool NeedsExtra;
+        public string Armor = string.Empty;
+        public string ArmorCapacity = string.Empty;
+        public string Type = string.Empty;
+        public string Damage = string.Empty;
+        public string Ap = string.Empty;
+        public string Mode = string.Empty;
+        public string Ammo = string.Empty;
+        public string Accuracy = string.Empty;
+        public string Reach = string.Empty;
+        public string Threshold = string.Empty;
+        public string Addiction = string.Empty;
+        public string Vectors = string.Empty;
+        public string Dice = string.Empty;
+        public string Lp = string.Empty;
+        public string Multiplier = string.Empty;
+    }
+
+    private sealed class PurchaseChoice
+    {
+        public PurchaseItem Item;
+        public int Rating;
+        public string Extra = string.Empty;
+        public string Cost = string.Empty;
+        public decimal Quantity = 1;
+        public string Grade = string.Empty;
+        public decimal GradeThreshold;
+    }
+
+    private sealed class DrugGradeInfo
+    {
+        public string Name = string.Empty;
+        public decimal Cost = 1;
+        public decimal Threshold;
+    }
+
+    private sealed class PurchaseRow
+    {
+        public bool Header;
+        public string Text = string.Empty;
+        public CharacterNode Item;
+    }
+
+    private static List<PurchaseItem> _armor;
+    private static List<PurchaseItem> _weapons;
+    private static List<PurchaseItem> _drugs;
+    private static List<PurchaseItem> _lifestyles;
+    private static List<string> _armorCategories;
+    private static List<string> _weaponCategories;
+    private static List<string> _drugCategories;
+    private static List<DrugGradeInfo> _drugGrades;
+
+    private void ShowPurchases(CharacterFile character, Action refresh, PurchaseKind kind)
+    {
+        string listName = kind == PurchaseKind.Armor ? "ArmorList" : kind == PurchaseKind.Weapon ? "WeaponList" : kind == PurchaseKind.Drug ? "DrugList" : "LifestyleList";
+        string buttonName = kind == PurchaseKind.Armor ? "AddArmor" : kind == PurchaseKind.Weapon ? "AddWeapon" : kind == PurchaseKind.Drug ? "AddDrug" : "AddLifestyle";
+        string title = kind == PurchaseKind.Armor ? "Armor" : kind == PurchaseKind.Weapon ? "Weapon" : kind == PurchaseKind.Drug ? "Drug" : "Lifestyle";
+        LoadPurchases();
+        ListBox list = this.FindControl<ListBox>(listName);
+        list.ItemTemplate = new FuncDataTemplate<PurchaseRow>((item, _) =>
+        {
+            if (item == null)
+                return new Panel();
+            if (item.Header)
+                return new TextBlock { Text = item.Text, FontWeight = FontWeight.Bold, Margin = new Thickness(0, 8, 0, 2) };
+            bool drug = kind == PurchaseKind.Drug;
+            Grid grid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse(drug ? "*,160,72" : "*,72") };
+            StackPanel text = new StackPanel();
+            text.Children.Add(new TextBlock { Text = PurchaseText(kind, item.Item), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+            string children = PurchaseChildren(kind, item.Item);
+            if (children.Length > 0)
+                text.Children.Add(new TextBlock { Text = children, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+            AddCell(grid, text, 0);
+            CharacterNode captured = item.Item;
+            int removeColumn = 1;
+            if (drug)
+            {
+                int stored = (int)DecimalOf(captured.Field("quantity"));
+                if (stored < 1)
+                    stored = 1;
+                TextBlock count = new TextBlock { Text = stored.ToString(), FontWeight = FontWeight.Bold, VerticalAlignment = VerticalAlignment.Center, MinWidth = 24 };
+                NumericUpDown quantity = new NumericUpDown
+                {
+                    Minimum = 1,
+                    Maximum = Math.Max(10000, stored),
+                    Value = stored,
+                    Increment = 1,
+                    FormatString = "0",
+                    MinWidth = 88,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                quantity.ValueChanged += (_, __) =>
+                {
+                    if (!quantity.Value.HasValue)
+                        return;
+                    int next = (int)quantity.Value.Value;
+                    count.Text = next.ToString();
+                    int current = (int)DecimalOf(captured.Field("quantity"));
+                    if (current < 1)
+                        current = 1;
+                    if (next == current)
+                        return;
+                    decimal each = CyberwareFormula(captured.Field("cost"), 0) * DrugGradeCost(captured.Field("grade"));
+                    captured.SetField("quantity", next.ToString());
+                    SpendNuyen(character, each * (current - next), refresh);
+                };
+                AddCell(grid, RatingReadout(count, quantity), 1);
+                removeColumn = 2;
+            }
+            Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
+            remove.Click += (_, __) =>
+            {
+                decimal nuyen = PurchasePrice(kind, captured);
+                if (captured.Element.Parent != null)
+                    captured.Element.Remove();
+                SpendNuyen(character, nuyen, refresh);
+                BindPurchases(list, character, kind);
+            };
+            AddCell(grid, remove, removeColumn);
+            return grid;
+        });
+        BindPurchases(list, character, kind);
+        this.FindControl<Button>(buttonName).Click += async (_, __) =>
+        {
+            LoadPurchases();
+            List<PurchaseItem> catalog = PurchaseCatalog(kind);
+            List<string> categories = PurchaseCategories(kind);
+            PurchaseChoice choice = await AskPurchase(title, catalog, categories, kind == PurchaseKind.Armor || kind == PurchaseKind.Weapon, kind == PurchaseKind.Drug || kind == PurchaseKind.Lifestyle, kind == PurchaseKind.Lifestyle ? "Months" : "Quantity", kind == PurchaseKind.Drug);
+            if (choice == null)
+                return;
+            PurchaseItem selected = choice.Item;
+            CharacterNode added = null;
+            if (kind == PurchaseKind.Armor)
+                added = character.AddArmor(selected.Id, selected.Name, selected.Category, selected.Armor, selected.ArmorCapacity, selected.Avail, choice.Cost, choice.Rating, selected.MaxRating, choice.Extra, selected.Source, selected.Page);
+            else if (kind == PurchaseKind.Weapon)
+                added = character.AddWeapon(selected.Id, selected.Name, selected.Category, selected.Type, selected.Damage, selected.Ap, selected.Mode, selected.Ammo, selected.Accuracy, selected.Reach, selected.Avail, choice.Cost, choice.Rating, selected.MaxRating, choice.Extra, selected.Source, selected.Page);
+            else if (kind == PurchaseKind.Drug)
+            {
+                string threshold = selected.Threshold;
+                if (choice.GradeThreshold != 0)
+                    threshold = PointText(DecimalOf(selected.Threshold) + choice.GradeThreshold);
+                added = character.AddDrug(selected.Id, selected.Name, selected.Category, choice.Quantity, choice.Cost, choice.Grade, selected.MaxRating, threshold, selected.Addiction, selected.Vectors, selected.Avail, selected.Source, selected.Page);
+            }
+            else
+                added = character.AddLifestyle(selected.Id, selected.Name, choice.Cost, (int)choice.Quantity, selected.Dice, selected.Lp, selected.Multiplier, selected.Source, selected.Page);
+            if (added == null)
+                return;
+            SpendNuyen(character, -PurchasePrice(kind, added), refresh);
+            BindPurchases(list, character, kind);
+        };
+    }
+
+    private static List<PurchaseItem> PurchaseCatalog(PurchaseKind kind)
+    {
+        if (kind == PurchaseKind.Armor)
+            return _armor;
+        if (kind == PurchaseKind.Weapon)
+            return _weapons;
+        if (kind == PurchaseKind.Drug)
+            return _drugs;
+        return _lifestyles;
+    }
+
+    private static List<string> PurchaseCategories(PurchaseKind kind)
+    {
+        if (kind == PurchaseKind.Armor)
+            return _armorCategories;
+        if (kind == PurchaseKind.Weapon)
+            return _weaponCategories;
+        if (kind == PurchaseKind.Drug)
+            return _drugCategories;
+        return new List<string>();
+    }
+
+    private static void BindPurchases(ListBox list, CharacterFile character, PurchaseKind kind)
+    {
+        AvaloniaList<PurchaseRow> items = new AvaloniaList<PurchaseRow>();
+        List<CharacterNode> remaining = new List<CharacterNode>(kind == PurchaseKind.Armor ? character.Armors : kind == PurchaseKind.Weapon ? character.Weapons : kind == PurchaseKind.Drug ? character.Drugs : character.Lifestyles);
+        if (kind == PurchaseKind.Armor || kind == PurchaseKind.Weapon)
+        {
+            AddPurchaseGroup(items, remaining, kind, "location", string.Empty, string.Empty);
+            List<CharacterNode> locations = new List<CharacterNode>(kind == PurchaseKind.Armor ? character.ArmorLocations : character.WeaponLocations);
+            locations.Sort((left, right) => Count(left.Field("sortorder")).CompareTo(Count(right.Field("sortorder"))));
+            foreach (CharacterNode location in locations)
+                AddPurchaseGroup(items, remaining, kind, "location", location.Field("guid"), location.Field("name"));
+            while (remaining.Count > 0)
+                AddPurchaseGroup(items, remaining, kind, "location", remaining[0].Field("location"), "Other");
+        }
+        else if (kind == PurchaseKind.Drug)
+        {
+            foreach (string category in _drugCategories)
+                AddPurchaseGroup(items, remaining, kind, "category", category, category);
+            while (remaining.Count > 0)
+            {
+                string category = remaining[0].Field("category");
+                AddPurchaseGroup(items, remaining, kind, "category", category, category.Length == 0 ? "Drugs" : category);
+            }
+        }
+        else
+            AddPurchaseGroup(items, remaining, kind, "name", null, string.Empty);
+        list.ItemsSource = items;
+    }
+
+    private static void AddPurchaseGroup(AvaloniaList<PurchaseRow> items, List<CharacterNode> remaining, PurchaseKind kind, string field, string value, string header)
+    {
+        List<CharacterNode> matched = new List<CharacterNode>();
+        for (int i = remaining.Count - 1; i >= 0; i--)
+        {
+            if (value != null && remaining[i].Field(field) != value)
+                continue;
+            matched.Add(remaining[i]);
+            remaining.RemoveAt(i);
+        }
+        if (matched.Count == 0)
+            return;
+        matched.Sort((left, right) => string.Compare(PurchaseText(kind, left), PurchaseText(kind, right), StringComparison.CurrentCultureIgnoreCase));
+        if (header.Length > 0)
+            items.Add(new PurchaseRow { Header = true, Text = header });
+        foreach (CharacterNode item in matched)
+            items.Add(new PurchaseRow { Item = item });
+    }
+
+    private static string PurchaseText(PurchaseKind kind, CharacterNode item)
+    {
+        StringBuilder line = new StringBuilder(item.Field("name"));
+        string extra = item.Field("extra");
+        if (extra.Length > 0)
+        {
+            line.Append(" (");
+            line.Append(extra);
+            line.Append(')');
+        }
+        if (kind == PurchaseKind.Armor)
+        {
+            string armor = item.Field("armor");
+            if (armor.IndexOf("Rating", StringComparison.Ordinal) >= 0)
+                armor = PointText(CyberwareFormula(armor, Count(item.Field("rating"))));
+            if (armor.Length > 0)
+            {
+                line.Append("  ");
+                line.Append(armor);
+            }
+            if (Count(item.Field("rating")) > 0)
+            {
+                line.Append("  ");
+                line.Append(item.Field("rating"));
+            }
+        }
+        else if (kind == PurchaseKind.Weapon)
+        {
+            AppendDetail(line, item, "damage");
+            AppendDetail(line, item, "ap");
+            AppendDetail(line, item, "mode");
+            AppendDetail(line, item, "ammo");
+        }
+        else if (kind == PurchaseKind.Drug)
+        {
+            if (item.Field("grade").Length > 0)
+            {
+                line.Append("  ");
+                line.Append(item.Field("grade"));
+            }
+        }
+        else
+        {
+            line.Append("  ");
+            line.Append(item.Field("cost"));
+            int months = Count(item.Field("months"));
+            if (months <= 0)
+                months = 1;
+            line.Append("  ");
+            line.Append(months);
+            line.Append(months == 1 ? " month" : " months");
+        }
+        return line.ToString();
+    }
+
+    private static void AppendDetail(StringBuilder line, CharacterNode item, string field)
+    {
+        string value = item.Field(field);
+        if (value.Length == 0)
+            return;
+        line.Append("  ");
+        line.Append(value);
+    }
+
+    private static string PurchaseChildren(PurchaseKind kind, CharacterNode item)
+    {
+        StringBuilder text = new StringBuilder();
+        if (kind == PurchaseKind.Armor)
+        {
+            foreach (CharacterNode mod in item.Children("armormods", "armormod"))
+                AppendChild(text, mod.Field("name"));
+            foreach (CharacterNode gear in item.Children("gears", "gear"))
+                AppendChild(text, GearText(gear));
+        }
+        else if (kind == PurchaseKind.Weapon)
+        {
+            foreach (CharacterNode accessory in item.Children("accessories", "accessory"))
+                AppendChild(text, accessory.Field("name"));
+            foreach (CharacterNode underbarrel in item.Children("underbarrel", "weapon"))
+                AppendChild(text, underbarrel.Field("name"));
+        }
+        return text.ToString();
+    }
+
+    private static void AppendChild(StringBuilder text, string line)
+    {
+        if (line.Length == 0)
+            return;
+        if (text.Length > 0)
+            text.Append('\n');
+        text.Append("    ");
+        text.Append(line);
+    }
+
+    private static decimal PurchasePrice(PurchaseKind kind, CharacterNode item)
+    {
+        if (kind == PurchaseKind.Drug)
+        {
+            decimal quantity = DecimalOf(item.Field("quantity"));
+            if (quantity == 0)
+                quantity = 1;
+            return CyberwareFormula(item.Field("cost"), 0) * quantity * DrugGradeCost(item.Field("grade"));
+        }
+        if (kind == PurchaseKind.Lifestyle)
+        {
+            int months = Count(item.Field("months"));
+            if (months <= 0)
+                months = 1;
+            return DecimalOf(item.Field("cost")) * months;
+        }
+        return CyberwareFormula(item.Field("cost"), Count(item.Field("rating")));
+    }
+
+    private static decimal DrugGradeCost(string name)
+    {
+        LoadPurchases();
+        if (name.Length == 0)
+            return 1;
+        foreach (DrugGradeInfo grade in _drugGrades)
+        {
+            if (grade.Name == name)
+                return grade.Cost <= 0 ? 1 : grade.Cost;
+        }
+        return 1;
+    }
+
+    private async Task<PurchaseChoice> AskPurchase(string title, List<PurchaseItem> items, List<string> categories, bool rating, bool quantity, string quantityTitle, bool grade)
+    {
+        List<PurchaseItem> pool = items;
+        if (categories.Count > 1)
+        {
+            List<CatalogItem> categoryChoices = new List<CatalogItem>();
+            foreach (string category in categories)
+            {
+                bool any = false;
+                foreach (PurchaseItem item in items)
+                {
+                    if (item.Category == category)
+                    {
+                        any = true;
+                        break;
+                    }
+                }
+                if (any)
+                    categoryChoices.Add(new CatalogItem { Name = category });
+            }
+            CatalogItem categoryChoice = await AskCatalog("Category", categoryChoices);
+            if (categoryChoice == null)
+                return null;
+            pool = new List<PurchaseItem>();
+            foreach (PurchaseItem item in items)
+            {
+                if (item.Category == categoryChoice.Name)
+                    pool.Add(item);
+            }
+        }
+        List<CatalogItem> choices = new List<CatalogItem>();
+        foreach (PurchaseItem item in pool)
+            choices.Add(new CatalogItem { Id = item.Id, Name = item.Name, Source = item.Source, Page = item.Page });
+        choices.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.CurrentCultureIgnoreCase));
+        CatalogItem chosen = await AskCatalog(title, choices);
+        if (chosen == null)
+            return null;
+        PurchaseItem selected = null;
+        foreach (PurchaseItem item in pool)
+        {
+            if (selected != null)
+                continue;
+            if (item.Id.Length > 0 ? item.Id == chosen.Id : item.Name == chosen.Name)
+            {
+                selected = item;
+                break;
+            }
+        }
+        if (selected == null)
+            return null;
+        PurchaseChoice result = new PurchaseChoice { Item = selected, Cost = selected.Cost };
+        int maxRating = Count(selected.MaxRating);
+        if (rating && maxRating > 0)
+        {
+            int minRating = Count(selected.MinRating);
+            if (minRating <= 0)
+                minRating = 1;
+            decimal? picked = await AskNumber("Rating", selected.Name, minRating, maxRating, minRating, true);
+            if (!picked.HasValue)
+                return null;
+            result.Rating = (int)picked.Value;
+        }
+        if (selected.NeedsExtra)
+        {
+            string extra = await AskText(title, selected.Name);
+            if (extra == null)
+                return null;
+            result.Extra = extra;
+        }
+        if (result.Cost.StartsWith("Variable(", StringComparison.Ordinal) && result.Cost.EndsWith(")"))
+        {
+            string span = result.Cost.Substring("Variable(".Length, result.Cost.Length - "Variable(".Length - 1);
+            int hyphen = span.IndexOf('-');
+            decimal minimum = 0;
+            decimal maximum = 1000000;
+            if (hyphen >= 0)
+            {
+                minimum = DecimalOf(span.Substring(0, hyphen));
+                maximum = DecimalOf(span.Substring(hyphen + 1));
+            }
+            else
+                minimum = DecimalOf(span);
+            if (maximum > 1000000)
+                maximum = 1000000;
+            decimal? picked = await AskNumber("Cost", selected.Name, minimum, maximum, minimum, false);
+            if (!picked.HasValue)
+                return null;
+            result.Cost = PointText(picked.Value);
+        }
+        if (grade)
+        {
+            List<CatalogItem> grades = new List<CatalogItem>();
+            foreach (DrugGradeInfo drugGrade in _drugGrades)
+                grades.Add(new CatalogItem { Name = drugGrade.Name });
+            CatalogItem gradeChoice = await AskCatalog("Grade", grades);
+            if (gradeChoice == null)
+                return null;
+            result.Grade = gradeChoice.Name;
+            foreach (DrugGradeInfo drugGrade in _drugGrades)
+            {
+                if (drugGrade.Name == gradeChoice.Name)
+                    result.GradeThreshold = drugGrade.Threshold;
+            }
+        }
+        if (quantity)
+        {
+            decimal? picked = await AskNumber(quantityTitle, selected.Name, 1, quantityTitle == "Months" ? 120 : 10000, 1, true);
+            if (!picked.HasValue)
+                return null;
+            result.Quantity = picked.Value;
+        }
+        return result;
+    }
+
+    private static void LoadPurchases()
+    {
+        if (_armor != null)
+            return;
+        _armor = new List<PurchaseItem>();
+        _weapons = new List<PurchaseItem>();
+        _drugs = new List<PurchaseItem>();
+        _lifestyles = new List<PurchaseItem>();
+        _armorCategories = new List<string>();
+        _weaponCategories = new List<string>();
+        _drugCategories = new List<string>();
+        _drugGrades = new List<DrugGradeInfo>();
+        LoadPurchaseFile("armor.xml", "armors", "armor", _armor, _armorCategories, true, false);
+        LoadPurchaseFile("weapons.xml", "weapons", "weapon", _weapons, _weaponCategories, true, true);
+        LoadPurchaseFile("drugs.xml", "drugs", "drug", _drugs, _drugCategories, false, false);
+        LoadPurchaseFile("lifestyles.xml", "lifestyles", "lifestyle", _lifestyles, null, false, false);
+    }
+
+    private static void LoadPurchaseFile(string file, string containerName, string itemName, List<PurchaseItem> items, List<string> categories, bool useCategories, bool weapon)
+    {
+        string path = DataFilePath(file);
+        if (path.Length == 0)
+            return;
+        XElement root = XDocument.Load(path).Root;
+        if (root == null)
+            return;
+        if (file == "drugs.xml")
+        {
+            XElement grades = root.Element("grades");
+            if (grades != null)
+            {
+                foreach (XElement grade in grades.Elements("grade"))
+                {
+                    string name = grade.Element("name")?.Value ?? string.Empty;
+                    if (name.Length == 0)
+                        continue;
+                    _drugGrades.Add(new DrugGradeInfo
+                    {
+                        Name = name,
+                        Cost = DecimalOf(grade.Element("cost")?.Value),
+                        Threshold = DecimalOf(grade.Element("addictionthreshold")?.Value)
+                    });
+                }
+            }
+        }
+        if (useCategories && categories != null)
+        {
+            XElement categoryRoot = root.Element("categories");
+            if (categoryRoot != null)
+            {
+                foreach (XElement category in categoryRoot.Elements("category"))
+                {
+                    if (category.Value.Length > 0)
+                        categories.Add(category.Value);
+                }
+            }
+        }
+        XElement container = root.Element(containerName);
+        if (container == null)
+            return;
+        foreach (XElement node in container.Elements(itemName))
+        {
+            if (node.Element("hide") != null)
+                continue;
+            if (weapon && node.Element("cyberware")?.Value == "True")
+                continue;
+            string name = node.Element("name")?.Value ?? string.Empty;
+            if (name.Length == 0)
+                continue;
+            PurchaseItem item = new PurchaseItem
+            {
+                Id = node.Element("id")?.Value ?? string.Empty,
+                Name = name,
+                Category = node.Element("category")?.Value ?? string.Empty,
+                Cost = node.Element("cost")?.Value ?? "0",
+                Source = node.Element("source")?.Value ?? string.Empty,
+                Page = node.Element("page")?.Value ?? string.Empty,
+                Avail = node.Element("avail")?.Value ?? string.Empty,
+                MinRating = node.Element("minrating")?.Value ?? string.Empty,
+                MaxRating = node.Element("rating")?.Value ?? string.Empty,
+                Armor = node.Element("armor")?.Value ?? string.Empty,
+                ArmorCapacity = node.Element("armorcapacity")?.Value ?? string.Empty,
+                Type = node.Element("type")?.Value ?? string.Empty,
+                Damage = node.Element("damage")?.Value ?? string.Empty,
+                Ap = node.Element("ap")?.Value ?? string.Empty,
+                Mode = node.Element("mode")?.Value ?? string.Empty,
+                Ammo = node.Element("ammo")?.Value ?? string.Empty,
+                Accuracy = node.Element("accuracy")?.Value ?? string.Empty,
+                Reach = node.Element("reach")?.Value ?? string.Empty,
+                Threshold = node.Element("threshold")?.Value ?? string.Empty,
+                Addiction = node.Element("addictiontype")?.Value ?? string.Empty,
+                Vectors = node.Element("vectors")?.Value ?? string.Empty,
+                Dice = node.Element("dice")?.Value ?? string.Empty,
+                Lp = node.Element("lp")?.Value ?? string.Empty,
+                Multiplier = node.Element("multiplier")?.Value ?? string.Empty
+            };
+            XElement bonus = node.Element("bonus");
+            if (bonus != null)
+            {
+                foreach (XElement child in bonus.Descendants())
+                {
+                    if (child.Name.LocalName == "selecttext" || child.Name.LocalName == "selectattribute" || child.Name.LocalName == "selectskill")
+                        item.NeedsExtra = true;
+                }
+            }
+            if (categories != null && item.Category.Length > 0 && !categories.Contains(item.Category))
+                categories.Add(item.Category);
+            items.Add(item);
         }
     }
 

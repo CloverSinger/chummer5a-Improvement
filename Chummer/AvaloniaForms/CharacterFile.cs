@@ -289,6 +289,135 @@ public sealed class CharacterFile
         return value.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
     }
 
+    public CharacterNode AddArmor(string id, string name, string category, string armor, string armorCapacity, string avail, string cost, int rating, string maxRating, string extra, string source, string page)
+    {
+        if (_character == null)
+            return null;
+        XElement container = _character.Element("armors");
+        if (container == null)
+            _character.Add(container = new XElement("armors"));
+        XElement item = new XElement("armor",
+            new XElement("sourceid", id ?? string.Empty),
+            new XElement("guid", Guid.NewGuid().ToString("D")),
+            new XElement("name", name ?? string.Empty),
+            new XElement("category", category ?? string.Empty),
+            new XElement("armor", armor ?? string.Empty),
+            new XElement("armorcapacity", armorCapacity ?? string.Empty),
+            new XElement("avail", avail ?? string.Empty),
+            new XElement("cost", cost ?? string.Empty),
+            new XElement("source", source ?? string.Empty),
+            new XElement("page", page ?? string.Empty),
+            new XElement("extra", extra ?? string.Empty),
+            new XElement("equipped", "True"),
+            new XElement("rating", rating.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new XElement("maxrating", maxRating ?? string.Empty),
+            new XElement("stolen", "False"),
+            new XElement("armormods"),
+            new XElement("bonus"),
+            new XElement("wirelessbonus"),
+            new XElement("location"),
+            new XElement("notes"),
+            new XElement("notesColor", "Black"),
+            new XElement("discountedcost", "False"));
+        container.Add(item);
+        return new CharacterNode(item);
+    }
+
+    public CharacterNode AddWeapon(string id, string name, string category, string type, string damage, string ap, string mode, string ammo, string accuracy, string reach, string avail, string cost, int rating, string maxRating, string extra, string source, string page)
+    {
+        if (_character == null)
+            return null;
+        XElement container = _character.Element("weapons");
+        if (container == null)
+            _character.Add(container = new XElement("weapons"));
+        XElement item = new XElement("weapon",
+            new XElement("sourceid", id ?? string.Empty),
+            new XElement("guid", Guid.NewGuid().ToString("D")),
+            new XElement("name", name ?? string.Empty),
+            new XElement("category", category ?? string.Empty),
+            new XElement("type", type ?? string.Empty),
+            new XElement("damage", damage ?? string.Empty),
+            new XElement("ap", ap ?? string.Empty),
+            new XElement("mode", mode ?? string.Empty),
+            new XElement("ammo", ammo ?? string.Empty),
+            new XElement("accuracy", accuracy ?? string.Empty),
+            new XElement("reach", reach ?? string.Empty),
+            new XElement("avail", avail ?? string.Empty),
+            new XElement("cost", cost ?? string.Empty),
+            new XElement("rating", rating.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new XElement("maxrating", maxRating ?? string.Empty),
+            new XElement("extra", extra ?? string.Empty),
+            new XElement("source", source ?? string.Empty),
+            new XElement("page", page ?? string.Empty),
+            new XElement("equipped", "True"),
+            new XElement("stolen", "False"),
+            new XElement("location"),
+            new XElement("accessories"),
+            new XElement("notes"),
+            new XElement("notesColor", "Black"));
+        container.Add(item);
+        return new CharacterNode(item);
+    }
+
+    public CharacterNode AddDrug(string id, string name, string category, decimal quantity, string cost, string grade, string rating, string threshold, string addictionType, string vectors, string avail, string source, string page)
+    {
+        if (_character == null)
+            return null;
+        XElement container = _character.Element("drugs");
+        if (container == null)
+            _character.Add(container = new XElement("drugs"));
+        XElement item = new XElement("drug",
+            new XElement("sourceid", id ?? string.Empty),
+            new XElement("guid", Guid.NewGuid().ToString("D")),
+            new XElement("name", name ?? string.Empty),
+            new XElement("category", category ?? string.Empty),
+            new XElement("quantity", PointText(quantity)),
+            new XElement("cost", cost ?? string.Empty),
+            new XElement("grade", grade ?? string.Empty),
+            new XElement("rating", rating ?? string.Empty),
+            new XElement("threshold", threshold ?? string.Empty),
+            new XElement("addictiontype", addictionType ?? string.Empty),
+            new XElement("vectors", vectors ?? string.Empty),
+            new XElement("availability", avail ?? string.Empty),
+            new XElement("source", source ?? string.Empty),
+            new XElement("page", page ?? string.Empty),
+            new XElement("stolen", "False"),
+            new XElement("discountedcost", "False"),
+            new XElement("drugcomponents"),
+            new XElement("notes"),
+            new XElement("notesColor", "Black"));
+        container.Add(item);
+        return new CharacterNode(item);
+    }
+
+    public CharacterNode AddLifestyle(string id, string name, string cost, int months, string dice, string lp, string multiplier, string source, string page)
+    {
+        if (_character == null)
+            return null;
+        XElement container = _character.Element("lifestyles");
+        if (container == null)
+            _character.Add(container = new XElement("lifestyles"));
+        XElement item = new XElement("lifestyle",
+            new XElement("sourceid", id ?? string.Empty),
+            new XElement("guid", Guid.NewGuid().ToString("D")),
+            new XElement("name", name ?? string.Empty),
+            new XElement("cost", cost ?? string.Empty),
+            new XElement("months", months.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new XElement("dice", dice ?? string.Empty),
+            new XElement("lp", lp ?? string.Empty),
+            new XElement("baselifestyle", name ?? string.Empty),
+            new XElement("multiplier", multiplier ?? string.Empty),
+            new XElement("source", source ?? string.Empty),
+            new XElement("page", page ?? string.Empty),
+            new XElement("type", "Standard"),
+            new XElement("increment", "Month"),
+            new XElement("lifestylequalities"),
+            new XElement("notes"),
+            new XElement("notesColor", "Black"));
+        container.Add(item);
+        return new CharacterNode(item);
+    }
+
     public string NameOf(string guid)
     {
         if (_character == null || string.IsNullOrEmpty(guid))

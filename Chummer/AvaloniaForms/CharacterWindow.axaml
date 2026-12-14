@@ -159,16 +159,28 @@
             </DockPanel>
           </TabItem>
           <TabItem Header="Armor">
-            <ListBox x:Name="ArmorList"/>
+            <DockPanel>
+              <Button x:Name="AddArmor" DockPanel.Dock="Top" Content="Add Armor" HorizontalAlignment="Left" Margin="0,0,0,8"/>
+              <ListBox x:Name="ArmorList"/>
+            </DockPanel>
           </TabItem>
           <TabItem Header="Weapons">
-            <ListBox x:Name="WeaponList"/>
+            <DockPanel>
+              <Button x:Name="AddWeapon" DockPanel.Dock="Top" Content="Add Weapon" HorizontalAlignment="Left" Margin="0,0,0,8"/>
+              <ListBox x:Name="WeaponList"/>
+            </DockPanel>
           </TabItem>
           <TabItem Header="Drugs">
-            <ListBox x:Name="DrugList"/>
+            <DockPanel>
+              <Button x:Name="AddDrug" DockPanel.Dock="Top" Content="Add Drug" HorizontalAlignment="Left" Margin="0,0,0,8"/>
+              <ListBox x:Name="DrugList"/>
+            </DockPanel>
           </TabItem>
           <TabItem Header="Lifestyles">
-            <ListBox x:Name="LifestyleList"/>
+            <DockPanel>
+              <Button x:Name="AddLifestyle" DockPanel.Dock="Top" Content="Add Lifestyle" HorizontalAlignment="Left" Margin="0,0,0,8"/>
+              <ListBox x:Name="LifestyleList"/>
+            </DockPanel>
           </TabItem>
         </TabControl>
       </TabItem>
