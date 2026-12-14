@@ -74,7 +74,6 @@ public sealed class CharacterFile
     public string InitiativeDice => Field("initiativedice");
     public IEnumerable<CharacterNode> Improvements => Children("improvements", "improvement");
     public string BuildMethod => Field("buildmethod");
-    public string GameplayOption => Field("gameplayoption");
     public string PriorityMetatype => Field("prioritymetatype");
     public string PriorityAttributes => Field("priorityattributes");
     public string PrioritySpecial => Field("priorityspecial");

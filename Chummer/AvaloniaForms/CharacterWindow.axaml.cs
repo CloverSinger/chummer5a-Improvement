@@ -119,7 +119,7 @@ public partial class CharacterWindow : Window
         }
 
         if (!character.Created)
-            ShowCreationNuyen(character, SpendKarma, RefreshFooter);
+            ShowCreationNuyen(character, SpendKarma);
         if (character.Created)
         {
             FillMonitor(
@@ -2360,41 +2360,13 @@ public partial class CharacterWindow : Window
         return line.ToString();
     }
 
-    private void ShowCreationNuyen(CharacterFile character, Action<int> spendKarma, Action refresh)
+    private void ShowCreationNuyen(CharacterFile character, Action<int> spendKarma)
     {
         DockPanel page = this.FindControl<DockPanel>("CommonPage");
         if (page == null)
             return;
-        List<ResourceOption> options = ResourceOptions(character);
         StackPanel row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 0, 0, 12) };
         DockPanel.SetDock(row, Dock.Top);
-        row.Children.Add(new TextBlock { Text = "Resources", VerticalAlignment = VerticalAlignment.Center });
-        ComboBox resources = new ComboBox { MinWidth = 160, VerticalAlignment = VerticalAlignment.Center };
-        List<string> labels = new List<string>();
-        int selected = 0;
-        string letter = PriorityLetter(character.PriorityResources);
-        for (int i = 0; i < options.Count; i++)
-        {
-            labels.Add(options[i].Letter + " - " + PointText(options[i].Amount));
-            if (options[i].Letter == letter)
-                selected = i;
-        }
-        resources.ItemsSource = labels;
-        if (labels.Count > 0)
-            resources.SelectedIndex = selected;
-        resources.SelectionChanged += (_, __) =>
-        {
-            int index = resources.SelectedIndex;
-            if (index < 0 || index >= options.Count)
-                return;
-            ResourceOption option = options[index];
-            if (PriorityLetter(character.PriorityResources) == option.Letter && DecimalOf(character.StartingNuyen) == option.Amount)
-                return;
-            character.SetField("priorityresources", option.Letter + "," + option.Sum.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            character.SetField("startingnuyen", PointText(option.Amount));
-            refresh();
-        };
-        row.Children.Add(resources);
         int cap = Count(character.NuyenMaxBP);
         if (character.NuyenMaxBP.Length == 0)
             cap = 10;
@@ -2424,79 +2396,10 @@ public partial class CharacterWindow : Window
             character.SetField("nuyenbp", next.ToString(System.Globalization.CultureInfo.InvariantCulture));
             spendKarma(next - current);
         };
-        row.Children.Add(new TextBlock { Text = "Nuyen Karma", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) });
+        row.Children.Add(new TextBlock { Text = "Nuyen Karma", VerticalAlignment = VerticalAlignment.Center });
         row.Children.Add(shown);
         row.Children.Add(karma);
         page.Children.Insert(1, row);
-    }
-
-    private sealed class ResourceOption
-    {
-        public string Letter = string.Empty;
-        public decimal Amount;
-        public int Sum;
-    }
-
-    private static List<ResourceOption> ResourceOptions(CharacterFile character)
-    {
-        List<ResourceOption> options = new List<ResourceOption>();
-        string table = PriorityTable(character);
-        string path = DataFilePath("priorities.xml");
-        if (path.Length == 0)
-            return options;
-        XElement root = XDocument.Load(path).Root;
-        XElement priorities = root?.Element("priorities");
-        if (priorities == null)
-            return options;
-        foreach (XElement node in priorities.Elements("priority"))
-        {
-            if (node.Element("category")?.Value != "Resources")
-                continue;
-            string nodeTable = node.Element("prioritytable")?.Value ?? string.Empty;
-            if (nodeTable.Length > 0 && nodeTable != table)
-                continue;
-            string letter = node.Element("value")?.Value ?? string.Empty;
-            if (letter.Length == 0)
-                continue;
-            options.Add(new ResourceOption
-            {
-                Letter = letter,
-                Amount = DecimalOf(node.Element("resources")?.Value),
-                Sum = PrioritySum(letter)
-            });
-        }
-        options.Sort((left, right) => string.Compare(left.Letter, right.Letter, StringComparison.Ordinal));
-        return options;
-    }
-
-    private static string PriorityTable(CharacterFile character)
-    {
-        string option = character.GameplayOption;
-        if (option.IndexOf("Prime", StringComparison.OrdinalIgnoreCase) >= 0)
-            return "Prime Runner";
-        if (option.IndexOf("Street", StringComparison.OrdinalIgnoreCase) >= 0)
-            return "Street Level";
-        return "Standard";
-    }
-
-    private static string PriorityLetter(string priority)
-    {
-        if (priority == null || priority.Length == 0)
-            return string.Empty;
-        return priority.Substring(0, 1);
-    }
-
-    private static int PrioritySum(string letter)
-    {
-        if (letter == "A")
-            return 4;
-        if (letter == "B")
-            return 3;
-        if (letter == "C")
-            return 2;
-        if (letter == "D")
-            return 1;
-        return 0;
     }
 
     private static void AddPriority(StringBuilder line, string label, string value)
