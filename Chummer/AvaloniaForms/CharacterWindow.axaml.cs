@@ -343,9 +343,7 @@ public partial class CharacterWindow : Window
         ShowPurchases(character, RefreshFooter, PurchaseKind.Weapon);
         ShowPurchases(character, RefreshFooter, PurchaseKind.Drug);
         ShowPurchases(character, RefreshFooter, PurchaseKind.Lifestyle);
-        List<string> vehicles = new List<string>();
-        AddLocated(vehicles, character.VehicleLocations, character.Vehicles, AddVehicle);
-        List(this, "VehicleList").ItemsSource = vehicles;
+        ShowPurchases(character, RefreshFooter, PurchaseKind.Vehicle);
 
         List<string> contacts = new List<string>();
         foreach (CharacterNode contact in character.Contacts)
@@ -5659,7 +5657,7 @@ public partial class CharacterWindow : Window
         }
     }
 
-    private enum PurchaseKind { Armor, Weapon, Drug, Lifestyle }
+    private enum PurchaseKind { Armor, Weapon, Drug, Lifestyle, Vehicle }
 
     private sealed class PurchaseItem
     {
@@ -5688,6 +5686,13 @@ public partial class CharacterWindow : Window
         public string Dice = string.Empty;
         public string Lp = string.Empty;
         public string Multiplier = string.Empty;
+        public string Handling = string.Empty;
+        public string Accel = string.Empty;
+        public string Speed = string.Empty;
+        public string Pilot = string.Empty;
+        public string Body = string.Empty;
+        public string Seats = string.Empty;
+        public string Sensor = string.Empty;
     }
 
     private sealed class PurchaseChoice
@@ -5719,16 +5724,18 @@ public partial class CharacterWindow : Window
     private static List<PurchaseItem> _weapons;
     private static List<PurchaseItem> _drugs;
     private static List<PurchaseItem> _lifestyles;
+    private static List<PurchaseItem> _vehicles;
     private static List<string> _armorCategories;
+    private static List<string> _vehicleCategories;
     private static List<string> _weaponCategories;
     private static List<string> _drugCategories;
     private static List<DrugGradeInfo> _drugGrades;
 
     private void ShowPurchases(CharacterFile character, Action refresh, PurchaseKind kind)
     {
-        string listName = kind == PurchaseKind.Armor ? "ArmorList" : kind == PurchaseKind.Weapon ? "WeaponList" : kind == PurchaseKind.Drug ? "DrugList" : "LifestyleList";
-        string buttonName = kind == PurchaseKind.Armor ? "AddArmor" : kind == PurchaseKind.Weapon ? "AddWeapon" : kind == PurchaseKind.Drug ? "AddDrug" : "AddLifestyle";
-        string title = kind == PurchaseKind.Armor ? "Armor" : kind == PurchaseKind.Weapon ? "Weapon" : kind == PurchaseKind.Drug ? "Drug" : "Lifestyle";
+        string listName = kind == PurchaseKind.Armor ? "ArmorList" : kind == PurchaseKind.Weapon ? "WeaponList" : kind == PurchaseKind.Drug ? "DrugList" : kind == PurchaseKind.Lifestyle ? "LifestyleList" : "VehicleList";
+        string buttonName = kind == PurchaseKind.Armor ? "AddArmor" : kind == PurchaseKind.Weapon ? "AddWeapon" : kind == PurchaseKind.Drug ? "AddDrug" : kind == PurchaseKind.Lifestyle ? "AddLifestyle" : "AddVehicle";
+        string title = kind == PurchaseKind.Armor ? "Armor" : kind == PurchaseKind.Weapon ? "Weapon" : kind == PurchaseKind.Drug ? "Drug" : kind == PurchaseKind.Lifestyle ? "Lifestyle" : "Vehicle";
         LoadPurchases();
         ListBox list = this.FindControl<ListBox>(listName);
         list.ItemTemplate = new FuncDataTemplate<PurchaseRow>((item, _) =>
@@ -5799,7 +5806,7 @@ public partial class CharacterWindow : Window
             LoadPurchases();
             List<PurchaseItem> catalog = PurchaseCatalog(kind);
             List<string> categories = PurchaseCategories(kind);
-            PurchaseChoice choice = await AskPurchase(title, catalog, categories, kind == PurchaseKind.Armor || kind == PurchaseKind.Weapon, kind == PurchaseKind.Drug || kind == PurchaseKind.Lifestyle, kind == PurchaseKind.Lifestyle ? "Months" : "Quantity", kind == PurchaseKind.Drug);
+            PurchaseChoice choice = await AskPurchase(title, catalog, categories, kind == PurchaseKind.Armor || kind == PurchaseKind.Weapon || kind == PurchaseKind.Vehicle, kind == PurchaseKind.Drug || kind == PurchaseKind.Lifestyle, kind == PurchaseKind.Lifestyle ? "Months" : "Quantity", kind == PurchaseKind.Drug);
             if (choice == null)
                 return;
             PurchaseItem selected = choice.Item;
@@ -5815,8 +5822,10 @@ public partial class CharacterWindow : Window
                     threshold = PointText(DecimalOf(selected.Threshold) + choice.GradeThreshold);
                 added = character.AddDrug(selected.Id, selected.Name, selected.Category, choice.Quantity, choice.Cost, choice.Grade, selected.MaxRating, threshold, selected.Addiction, selected.Vectors, selected.Avail, selected.Source, selected.Page);
             }
-            else
+            else if (kind == PurchaseKind.Lifestyle)
                 added = character.AddLifestyle(selected.Id, selected.Name, choice.Cost, (int)choice.Quantity, selected.Dice, selected.Lp, selected.Multiplier, selected.Source, selected.Page);
+            else
+                added = character.AddVehicle(selected.Id, selected.Name, selected.Category, selected.Handling, selected.Accel, selected.Speed, selected.Pilot, selected.Body, selected.Armor, selected.Sensor, selected.Seats, selected.Avail, choice.Cost, selected.Source, selected.Page);
             if (added == null)
                 return;
             SpendNuyen(character, -PurchasePrice(kind, added), refresh);
@@ -5832,7 +5841,9 @@ public partial class CharacterWindow : Window
             return _weapons;
         if (kind == PurchaseKind.Drug)
             return _drugs;
-        return _lifestyles;
+        if (kind == PurchaseKind.Lifestyle)
+            return _lifestyles;
+        return _vehicles;
     }
 
     private static List<string> PurchaseCategories(PurchaseKind kind)
@@ -5843,17 +5854,19 @@ public partial class CharacterWindow : Window
             return _weaponCategories;
         if (kind == PurchaseKind.Drug)
             return _drugCategories;
+        if (kind == PurchaseKind.Vehicle)
+            return _vehicleCategories;
         return new List<string>();
     }
 
     private static void BindPurchases(ListBox list, CharacterFile character, PurchaseKind kind)
     {
         AvaloniaList<PurchaseRow> items = new AvaloniaList<PurchaseRow>();
-        List<CharacterNode> remaining = new List<CharacterNode>(kind == PurchaseKind.Armor ? character.Armors : kind == PurchaseKind.Weapon ? character.Weapons : kind == PurchaseKind.Drug ? character.Drugs : character.Lifestyles);
-        if (kind == PurchaseKind.Armor || kind == PurchaseKind.Weapon)
+        List<CharacterNode> remaining = new List<CharacterNode>(kind == PurchaseKind.Armor ? character.Armors : kind == PurchaseKind.Weapon ? character.Weapons : kind == PurchaseKind.Drug ? character.Drugs : kind == PurchaseKind.Lifestyle ? character.Lifestyles : character.Vehicles);
+        if (kind == PurchaseKind.Armor || kind == PurchaseKind.Weapon || kind == PurchaseKind.Vehicle)
         {
             AddPurchaseGroup(items, remaining, kind, "location", string.Empty, string.Empty);
-            List<CharacterNode> locations = new List<CharacterNode>(kind == PurchaseKind.Armor ? character.ArmorLocations : character.WeaponLocations);
+            List<CharacterNode> locations = new List<CharacterNode>(kind == PurchaseKind.Armor ? character.ArmorLocations : kind == PurchaseKind.Weapon ? character.WeaponLocations : character.VehicleLocations);
             locations.Sort((left, right) => Count(left.Field("sortorder")).CompareTo(Count(right.Field("sortorder"))));
             foreach (CharacterNode location in locations)
                 AddPurchaseGroup(items, remaining, kind, "location", location.Field("guid"), location.Field("name"));
@@ -5935,6 +5948,14 @@ public partial class CharacterWindow : Window
                 line.Append(item.Field("grade"));
             }
         }
+        else if (kind == PurchaseKind.Vehicle)
+        {
+            AppendDetail(line, item, "category");
+            AppendLabeled(line, "Handling", VehicleHandling(item));
+            AppendLabeled(line, "Speed", item.Field("speed"));
+            AppendLabeled(line, "Body", item.Field("body"));
+            AppendLabeled(line, "Armor", item.Field("armor"));
+        }
         else
         {
             line.Append("  ");
@@ -5947,6 +5968,25 @@ public partial class CharacterWindow : Window
             line.Append(months == 1 ? " month" : " months");
         }
         return line.ToString();
+    }
+
+    private static string VehicleHandling(CharacterNode item)
+    {
+        string handling = item.Field("handling");
+        string offroad = item.Field("offroadhandling");
+        if (offroad.Length > 0 && offroad != "0" && handling.IndexOf('/') < 0)
+            return handling + "/" + offroad;
+        return handling;
+    }
+
+    private static void AppendLabeled(StringBuilder line, string label, string value)
+    {
+        if (value.Length == 0)
+            return;
+        line.Append("  ");
+        line.Append(label);
+        line.Append(' ');
+        line.Append(value);
     }
 
     private static void AppendDetail(StringBuilder line, CharacterNode item, string field)
@@ -5974,6 +6014,15 @@ public partial class CharacterWindow : Window
                 AppendChild(text, accessory.Field("name"));
             foreach (CharacterNode underbarrel in item.Children("underbarrel", "weapon"))
                 AppendChild(text, underbarrel.Field("name"));
+        }
+        else if (kind == PurchaseKind.Vehicle)
+        {
+            foreach (CharacterNode mod in item.Children("mods", "mod"))
+                AppendChild(text, mod.Field("name"));
+            foreach (CharacterNode gear in item.Children("gears", "gear"))
+                AppendChild(text, GearText(gear));
+            foreach (CharacterNode weapon in item.Children("weapons", "weapon"))
+                AppendChild(text, weapon.Field("name"));
         }
         return text.ToString();
     }
@@ -6142,14 +6191,17 @@ public partial class CharacterWindow : Window
         _weapons = new List<PurchaseItem>();
         _drugs = new List<PurchaseItem>();
         _lifestyles = new List<PurchaseItem>();
+        _vehicles = new List<PurchaseItem>();
         _armorCategories = new List<string>();
         _weaponCategories = new List<string>();
         _drugCategories = new List<string>();
+        _vehicleCategories = new List<string>();
         _drugGrades = new List<DrugGradeInfo>();
         LoadPurchaseFile("armor.xml", "armors", "armor", _armor, _armorCategories, true, false);
         LoadPurchaseFile("weapons.xml", "weapons", "weapon", _weapons, _weaponCategories, true, true);
         LoadPurchaseFile("drugs.xml", "drugs", "drug", _drugs, _drugCategories, false, false);
         LoadPurchaseFile("lifestyles.xml", "lifestyles", "lifestyle", _lifestyles, null, false, false);
+        LoadPurchaseFile("vehicles.xml", "vehicles", "vehicle", _vehicles, _vehicleCategories, true, false);
     }
 
     private static void LoadPurchaseFile(string file, string containerName, string itemName, List<PurchaseItem> items, List<string> categories, bool useCategories, bool weapon)
@@ -6228,7 +6280,14 @@ public partial class CharacterWindow : Window
                 Vectors = node.Element("vectors")?.Value ?? string.Empty,
                 Dice = node.Element("dice")?.Value ?? string.Empty,
                 Lp = node.Element("lp")?.Value ?? string.Empty,
-                Multiplier = node.Element("multiplier")?.Value ?? string.Empty
+                Multiplier = node.Element("multiplier")?.Value ?? string.Empty,
+                Handling = node.Element("handling")?.Value ?? string.Empty,
+                Accel = node.Element("accel")?.Value ?? string.Empty,
+                Speed = node.Element("speed")?.Value ?? string.Empty,
+                Pilot = node.Element("pilot")?.Value ?? string.Empty,
+                Body = node.Element("body")?.Value ?? string.Empty,
+                Seats = node.Element("seats")?.Value ?? string.Empty,
+                Sensor = node.Element("sensor")?.Value ?? string.Empty
             };
             XElement bonus = node.Element("bonus");
             if (bonus != null)

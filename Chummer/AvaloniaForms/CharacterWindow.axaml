@@ -185,7 +185,10 @@
         </TabControl>
       </TabItem>
       <TabItem Header="Vehicles">
-        <ListBox x:Name="VehicleList"/>
+        <DockPanel>
+          <Button x:Name="AddVehicle" DockPanel.Dock="Top" Content="Add Vehicle" HorizontalAlignment="Left" Margin="0,0,0,8"/>
+          <ListBox x:Name="VehicleList"/>
+        </DockPanel>
       </TabItem>
       <TabItem Header="Contacts">
         <ListBox x:Name="ContactList"/>

@@ -418,6 +418,42 @@ public sealed class CharacterFile
         return new CharacterNode(item);
     }
 
+    public CharacterNode AddVehicle(string id, string name, string category, string handling, string accel, string speed, string pilot, string body, string armor, string sensor, string seats, string avail, string cost, string source, string page)
+    {
+        if (_character == null)
+            return null;
+        XElement container = _character.Element("vehicles");
+        if (container == null)
+            _character.Add(container = new XElement("vehicles"));
+        XElement item = new XElement("vehicle",
+            new XElement("sourceid", id ?? string.Empty),
+            new XElement("guid", Guid.NewGuid().ToString("D")),
+            new XElement("name", name ?? string.Empty),
+            new XElement("category", category ?? string.Empty),
+            new XElement("handling", handling ?? string.Empty),
+            new XElement("accel", accel ?? string.Empty),
+            new XElement("speed", speed ?? string.Empty),
+            new XElement("pilot", pilot ?? string.Empty),
+            new XElement("body", body ?? string.Empty),
+            new XElement("armor", armor ?? string.Empty),
+            new XElement("sensor", sensor ?? string.Empty),
+            new XElement("seats", seats ?? string.Empty),
+            new XElement("avail", avail ?? string.Empty),
+            new XElement("cost", cost ?? string.Empty),
+            new XElement("source", source ?? string.Empty),
+            new XElement("page", page ?? string.Empty),
+            new XElement("stolen", "False"),
+            new XElement("discountedcost", "False"),
+            new XElement("mods"),
+            new XElement("gears"),
+            new XElement("weapons"),
+            new XElement("location"),
+            new XElement("notes"),
+            new XElement("notesColor", "Black"));
+        container.Add(item);
+        return new CharacterNode(item);
+    }
+
     public string NameOf(string guid)
     {
         if (_character == null || string.IsNullOrEmpty(guid))
