@@ -7387,6 +7387,33 @@ public partial class CharacterWindow : Window
         public string Body = string.Empty;
         public string Seats = string.Empty;
         public string Sensor = string.Empty;
+        public string Slots = string.Empty;
+        public string DoubleSlots = string.Empty;
+        public bool AllowAccessory = true;
+        public string Spec = string.Empty;
+        public string Spec2 = string.Empty;
+        public string AmmoCategory = string.Empty;
+        public string Conceal = string.Empty;
+        public string UseSkill = string.Empty;
+    }
+
+    private sealed class WeaponAccessoryInfo
+    {
+        public string Id = string.Empty;
+        public string Name = string.Empty;
+        public string Mount = string.Empty;
+        public string ExtraMount = string.Empty;
+        public string AddMount = string.Empty;
+        public string Cost = string.Empty;
+        public string Avail = string.Empty;
+        public string Source = string.Empty;
+        public string Page = string.Empty;
+        public string Rc = string.Empty;
+        public string Conceal = string.Empty;
+        public string Accuracy = string.Empty;
+        public int MaxRating;
+        public XElement Required;
+        public XElement Forbidden;
     }
 
     private sealed class PurchaseChoice
@@ -7785,6 +7812,7 @@ public partial class CharacterWindow : Window
     private static List<string> _weaponCategories;
     private static List<string> _drugCategories;
     private static List<DrugGradeInfo> _drugGrades;
+    private static List<WeaponAccessoryInfo> _accessories;
 
     private void ShowPurchases(CharacterFile character, Action refresh, PurchaseKind kind)
     {
@@ -7800,14 +7828,27 @@ public partial class CharacterWindow : Window
             if (item.Header)
                 return new TextBlock { Text = item.Text, FontWeight = FontWeight.Bold, Margin = new Thickness(0, 8, 0, 2) };
             bool drug = kind == PurchaseKind.Drug;
-            Grid grid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse(drug ? "*,160,72" : "*,72") };
+            bool weapon = kind == PurchaseKind.Weapon;
+            CharacterNode captured = item.Item;
+            bool accessoryButton = weapon && WeaponAllowsAccessories(captured);
+            Grid grid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse(drug ? "*,160,72" : accessoryButton ? "*,Auto,72" : "*,72") };
             StackPanel text = new StackPanel();
             text.Children.Add(new TextBlock { Text = PurchaseText(kind, item.Item), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
-            string children = PurchaseChildren(kind, item.Item);
-            if (children.Length > 0)
-                text.Children.Add(new TextBlock { Text = children, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+            if (weapon)
+            {
+                foreach (CharacterNode accessory in captured.Children("accessories", "accessory"))
+                    text.Children.Add(AccessoryLine(character, captured, accessory, list, refresh));
+                string underbarrel = UnderbarrelText(captured);
+                if (underbarrel.Length > 0)
+                    text.Children.Add(new TextBlock { Text = underbarrel, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+            }
+            else
+            {
+                string children = PurchaseChildren(kind, item.Item);
+                if (children.Length > 0)
+                    text.Children.Add(new TextBlock { Text = children, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+            }
             AddCell(grid, text, 0);
-            CharacterNode captured = item.Item;
             int removeColumn = 1;
             if (drug)
             {
@@ -7843,10 +7884,19 @@ public partial class CharacterWindow : Window
                 AddCell(grid, RatingReadout(count, quantity), 1);
                 removeColumn = 2;
             }
+            else if (accessoryButton)
+            {
+                Button addAccessory = new Button { Content = "Accessory", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+                addAccessory.Click += async (_, __) => await PickWeaponAccessory(character, captured, list, refresh);
+                AddCell(grid, addAccessory, 1);
+                removeColumn = 2;
+            }
             Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
             remove.Click += (_, __) =>
             {
                 decimal nuyen = PurchasePrice(kind, captured);
+                if (kind == PurchaseKind.Weapon)
+                    nuyen += WeaponAccessoryRefund(captured);
                 if (captured.Element.Parent != null)
                     captured.Element.Remove();
                 SpendNuyen(character, nuyen, refresh);
@@ -7869,7 +7919,15 @@ public partial class CharacterWindow : Window
             if (kind == PurchaseKind.Armor)
                 added = character.AddArmor(selected.Id, selected.Name, selected.Category, selected.Armor, selected.ArmorCapacity, selected.Avail, choice.Cost, choice.Rating, selected.MaxRating, choice.Extra, selected.Source, selected.Page);
             else if (kind == PurchaseKind.Weapon)
+            {
                 added = character.AddWeapon(selected.Id, selected.Name, selected.Category, selected.Type, selected.Damage, selected.Ap, selected.Mode, selected.Ammo, selected.Accuracy, selected.Reach, selected.Avail, choice.Cost, choice.Rating, selected.MaxRating, choice.Extra, selected.Source, selected.Page);
+                if (added != null)
+                {
+                    added.SetField("weaponslots", selected.Slots);
+                    added.SetField("doubledcostweaponslots", selected.DoubleSlots);
+                    added.SetField("allowaccessory", selected.AllowAccessory ? "True" : "False");
+                }
+            }
             else if (kind == PurchaseKind.Drug)
             {
                 string threshold = selected.Threshold;
@@ -8252,6 +8310,7 @@ public partial class CharacterWindow : Window
         _drugCategories = new List<string>();
         _vehicleCategories = new List<string>();
         _drugGrades = new List<DrugGradeInfo>();
+        _accessories = new List<WeaponAccessoryInfo>();
         LoadPurchaseFile("armor.xml", "armors", "armor", _armor, _armorCategories, true, false);
         LoadPurchaseFile("weapons.xml", "weapons", "weapon", _weapons, _weaponCategories, true, true);
         LoadPurchaseFile("drugs.xml", "drugs", "drug", _drugs, _drugCategories, false, false);
@@ -8267,6 +8326,8 @@ public partial class CharacterWindow : Window
         XElement root = XDocument.Load(path).Root;
         if (root == null)
             return;
+        if (weapon)
+            LoadWeaponAccessories(root);
         if (file == "drugs.xml")
         {
             XElement grades = root.Element("grades");
@@ -8344,6 +8405,17 @@ public partial class CharacterWindow : Window
                 Seats = node.Element("seats")?.Value ?? string.Empty,
                 Sensor = node.Element("sensor")?.Value ?? string.Empty
             };
+            if (weapon)
+            {
+                item.Slots = MountList(node.Element("accessorymounts"));
+                item.DoubleSlots = MountList(node.Element("doubledcostaccessorymounts"));
+                item.AllowAccessory = node.Element("allowaccessory")?.Value != "False";
+                item.Spec = node.Element("spec")?.Value ?? string.Empty;
+                item.Spec2 = node.Element("spec2")?.Value ?? string.Empty;
+                item.AmmoCategory = node.Element("ammocategory")?.Value ?? string.Empty;
+                item.Conceal = node.Element("conceal")?.Value ?? string.Empty;
+                item.UseSkill = node.Element("useskill")?.Value ?? string.Empty;
+            }
             XElement bonus = node.Element("bonus");
             if (bonus != null)
             {
@@ -8357,6 +8429,618 @@ public partial class CharacterWindow : Window
                 categories.Add(item.Category);
             items.Add(item);
         }
+    }
+
+    private static void LoadWeaponAccessories(XElement root)
+    {
+        if (_accessories == null)
+            _accessories = new List<WeaponAccessoryInfo>();
+        XElement accessories = root.Element("accessories");
+        if (accessories == null)
+            return;
+        foreach (XElement node in accessories.Elements("accessory"))
+        {
+            if (node.Element("hide") != null)
+                continue;
+            string name = node.Element("name")?.Value ?? string.Empty;
+            if (name.Length == 0)
+                continue;
+            int max = 0;
+            int.TryParse(node.Element("rating")?.Value, out max);
+            if (max < 0)
+                max = 0;
+            _accessories.Add(new WeaponAccessoryInfo
+            {
+                Id = node.Element("id")?.Value ?? string.Empty,
+                Name = name,
+                Mount = node.Element("mount")?.Value ?? string.Empty,
+                ExtraMount = node.Element("extramount")?.Value ?? string.Empty,
+                AddMount = node.Element("addmount")?.Value ?? string.Empty,
+                Cost = node.Element("cost")?.Value ?? "0",
+                Avail = node.Element("avail")?.Value ?? string.Empty,
+                Source = node.Element("source")?.Value ?? string.Empty,
+                Page = node.Element("page")?.Value ?? string.Empty,
+                Rc = node.Element("rc")?.Value ?? string.Empty,
+                Conceal = node.Element("conceal")?.Value ?? string.Empty,
+                Accuracy = node.Element("accuracy")?.Value ?? string.Empty,
+                MaxRating = max,
+                Required = node.Element("required"),
+                Forbidden = node.Element("forbidden")
+            });
+        }
+    }
+
+    private static string MountList(XElement parent)
+    {
+        if (parent == null)
+            return string.Empty;
+        StringBuilder text = new StringBuilder();
+        foreach (XElement mount in parent.Elements("mount"))
+        {
+            string value = mount.Value.Trim();
+            if (value.Length == 0)
+                continue;
+            if (text.Length > 0)
+                text.Append('/');
+            text.Append(value);
+        }
+        return text.ToString();
+    }
+
+    private static Control AccessoryLine(CharacterFile character, CharacterNode weapon, CharacterNode accessory, ListBox list, Action refresh)
+    {
+        bool included = accessory.Field("included") == "True";
+        string label = AccessoryLabel(accessory);
+        if (included)
+            return new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(16, 2, 0, 0) };
+        Grid row = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,72"), Margin = new Thickness(16, 2, 0, 0) };
+        AddCell(row, new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center }, 0);
+        Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
+        CharacterNode captured = accessory;
+        remove.Click += (_, __) =>
+        {
+            decimal nuyen = AccessoryPrice(weapon, captured);
+            if (captured.Element.Parent != null)
+                captured.Element.Remove();
+            SpendNuyen(character, nuyen, refresh);
+            BindPurchases(list, character, PurchaseKind.Weapon);
+        };
+        AddCell(row, remove, 1);
+        return row;
+    }
+
+    private static string AccessoryLabel(CharacterNode accessory)
+    {
+        string name = accessory.Field("name");
+        string mount = accessory.Field("mount");
+        string extra = accessory.Field("extramount");
+        List<string> mounts = new List<string>();
+        if (mount.Length > 0 && mount != "None")
+            mounts.Add(mount);
+        if (extra.Length > 0 && extra != "None" && extra != mount)
+            mounts.Add(extra);
+        if (mounts.Count > 0)
+            name += " (" + string.Join(", ", mounts) + ")";
+        int rating = (int)DecimalOf(accessory.Field("rating"));
+        if (rating > 0)
+            name += " " + rating.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return name;
+    }
+
+    private static string UnderbarrelText(CharacterNode weapon)
+    {
+        StringBuilder text = new StringBuilder();
+        foreach (CharacterNode underbarrel in weapon.Children("underbarrel", "weapon"))
+            AppendChild(text, underbarrel.Field("name"));
+        return text.ToString();
+    }
+
+    private async Task PickWeaponAccessory(CharacterFile character, CharacterNode weapon, ListBox list, Action refresh)
+    {
+        LoadPurchases();
+        if (!WeaponAllowsAccessories(weapon))
+            return;
+        List<string> free = FreeMounts(weapon);
+        List<CatalogItem> choices = new List<CatalogItem>();
+        foreach (WeaponAccessoryInfo info in _accessories)
+        {
+            if (!AccessoryFits(free, info) || !AccessoryAllowed(weapon, info))
+                continue;
+            choices.Add(new CatalogItem { Id = info.Id, Name = info.Name });
+        }
+        choices.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.OrdinalIgnoreCase));
+        if (choices.Count == 0)
+        {
+            await WeaponNotice("No accessories fit this weapon.");
+            return;
+        }
+        CatalogItem picked = await AskCatalog("Weapon Accessory", choices);
+        if (picked == null)
+            return;
+        WeaponAccessoryInfo selected = null;
+        foreach (WeaponAccessoryInfo info in _accessories)
+        {
+            if (info.Id == picked.Id)
+            {
+                selected = info;
+                break;
+            }
+        }
+        if (selected == null)
+            return;
+        string mount = string.Empty;
+        if (selected.Mount.Length > 0)
+        {
+            mount = await ChooseMount("Mount", selected.Mount, free);
+            if (mount == null)
+                return;
+            if (mount != "None")
+                RemoveMount(free, mount);
+        }
+        string extra = string.Empty;
+        if (selected.ExtraMount.Length > 0)
+        {
+            extra = await ChooseMount("Extra Mount", selected.ExtraMount, free);
+            if (extra == null)
+                return;
+        }
+        int rating = 0;
+        if (selected.MaxRating > 0)
+        {
+            decimal? pickedRating = await AskNumber("Rating", selected.Name, 1, selected.MaxRating, 1, true);
+            if (!pickedRating.HasValue)
+                return;
+            rating = (int)pickedRating.Value;
+        }
+        string costText = selected.Cost;
+        if (costText.StartsWith("Variable(", StringComparison.Ordinal) && costText.EndsWith(")"))
+        {
+            string span = costText.Substring("Variable(".Length, costText.Length - "Variable(".Length - 1);
+            int hyphen = span.IndexOf('-');
+            decimal minimum = 0;
+            decimal maximum = 1000000;
+            if (hyphen >= 0)
+            {
+                minimum = DecimalOf(span.Substring(0, hyphen));
+                maximum = DecimalOf(span.Substring(hyphen + 1));
+            }
+            else
+                minimum = DecimalOf(span);
+            if (maximum > 1000000)
+                maximum = 1000000;
+            decimal? pickedCost = await AskNumber("Cost", selected.Name, minimum, maximum, minimum, false);
+            if (!pickedCost.HasValue)
+                return;
+            costText = PointText(pickedCost.Value);
+        }
+        CharacterNode added = character.AddWeaponAccessory(weapon, selected.Id, selected.Name, mount, extra, selected.AddMount, selected.Rc, selected.MaxRating.ToString(System.Globalization.CultureInfo.InvariantCulture), rating, selected.Conceal, selected.Avail, costText, selected.Accuracy, selected.Source, selected.Page);
+        if (added == null)
+            return;
+        SpendNuyen(character, -AccessoryPrice(weapon, added), refresh);
+        BindPurchases(list, character, PurchaseKind.Weapon);
+    }
+
+    private async Task<string> ChooseMount(string title, string options, List<string> free)
+    {
+        List<string> available = new List<string>();
+        foreach (string option in SplitMounts(options))
+        {
+            if (free.Contains(option) && !available.Contains(option))
+                available.Add(option);
+        }
+        if (!available.Contains("None") && free.Contains("None"))
+            available.Add("None");
+        if (available.Count == 0)
+            return null;
+        if (available.Count == 1)
+            return available[0];
+        List<CatalogItem> choices = new List<CatalogItem>();
+        foreach (string option in available)
+            choices.Add(new CatalogItem { Name = option });
+        CatalogItem picked = await AskCatalog(title, choices);
+        return picked == null ? null : picked.Name;
+    }
+
+    private async Task WeaponNotice(string message)
+    {
+        Window empty = new Window
+        {
+            Title = "Weapon Accessory",
+            Width = 360,
+            Height = 140,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            CanResize = false
+        };
+        Button close = new Button { Content = "OK", MinWidth = 72, HorizontalAlignment = HorizontalAlignment.Right };
+        close.Click += (_, __) => empty.Close();
+        StackPanel notice = new StackPanel { Margin = new Thickness(12), Spacing = 12 };
+        notice.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap });
+        notice.Children.Add(close);
+        empty.Content = notice;
+        await empty.ShowDialog(this);
+    }
+
+    private static bool WeaponAllowsAccessories(CharacterNode weapon)
+    {
+        string flag = weapon.Field("allowaccessory");
+        if (flag == "False")
+            return false;
+        if (flag == "True")
+            return true;
+        PurchaseItem catalog = WeaponCatalogItem(weapon);
+        return catalog == null || catalog.AllowAccessory;
+    }
+
+    private static PurchaseItem WeaponCatalogItem(CharacterNode weapon)
+    {
+        string id = weapon.Field("sourceid");
+        if (id.Length == 0 || _weapons == null)
+            return null;
+        foreach (PurchaseItem item in _weapons)
+        {
+            if (item.Id == id)
+                return item;
+        }
+        return null;
+    }
+
+    private static string WeaponSlotText(CharacterNode weapon)
+    {
+        string slots = weapon.Field("weaponslots");
+        if (slots.Length > 0)
+            return slots;
+        PurchaseItem catalog = WeaponCatalogItem(weapon);
+        if (catalog == null || catalog.Slots.Length == 0)
+            return string.Empty;
+        weapon.SetField("weaponslots", catalog.Slots);
+        if (weapon.Field("doubledcostweaponslots").Length == 0 && catalog.DoubleSlots.Length > 0)
+            weapon.SetField("doubledcostweaponslots", catalog.DoubleSlots);
+        return catalog.Slots;
+    }
+
+    private static string DoubledSlots(CharacterNode weapon)
+    {
+        string slots = weapon.Field("doubledcostweaponslots");
+        if (slots.Length > 0)
+            return slots;
+        PurchaseItem catalog = WeaponCatalogItem(weapon);
+        return catalog == null ? string.Empty : catalog.DoubleSlots;
+    }
+
+    private static List<string> FreeMounts(CharacterNode weapon)
+    {
+        string slots = WeaponSlotText(weapon);
+        bool anyAdd = false;
+        foreach (CharacterNode accessory in weapon.Children("accessories", "accessory"))
+        {
+            if (accessory.Field("equipped") == "False")
+                continue;
+            if (accessory.Field("addmount").Length > 0)
+                anyAdd = true;
+        }
+        if (slots.Length == 0 && !anyAdd)
+            return new List<string> { "None" };
+        Dictionary<string, int> counts = new Dictionary<string, int>();
+        foreach (string mount in SplitMounts(slots))
+            AddCount(counts, mount);
+        foreach (CharacterNode accessory in weapon.Children("accessories", "accessory"))
+        {
+            if (accessory.Field("equipped") == "False")
+                continue;
+            foreach (string mount in SplitMounts(accessory.Field("addmount")))
+                AddCount(counts, mount);
+            TakeCount(counts, accessory.Field("mount"));
+            TakeCount(counts, accessory.Field("extramount"));
+        }
+        foreach (CharacterNode underbarrel in weapon.Children("underbarrel", "weapon"))
+        {
+            if (underbarrel.Field("equipped") == "False")
+                continue;
+            TakeCount(counts, underbarrel.Field("mount"));
+            TakeCount(counts, underbarrel.Field("extramount"));
+        }
+        List<string> free = new List<string>();
+        foreach (KeyValuePair<string, int> pair in counts)
+        {
+            for (int i = 0; i < pair.Value; i++)
+                free.Add(pair.Key);
+        }
+        if (!counts.ContainsKey("Internal"))
+            free.Add("Internal");
+        if (!counts.ContainsKey("None"))
+            free.Add("None");
+        return free;
+    }
+
+    private static void AddCount(Dictionary<string, int> counts, string mount)
+    {
+        if (mount.Length == 0)
+            return;
+        if (counts.TryGetValue(mount, out int count))
+            counts[mount] = count + 1;
+        else
+            counts[mount] = 1;
+    }
+
+    private static void TakeCount(Dictionary<string, int> counts, string mount)
+    {
+        if (mount.Length == 0)
+            return;
+        if (counts.TryGetValue(mount, out int count) && count > 0)
+            counts[mount] = count - 1;
+    }
+
+    private static List<string> SplitMounts(string text)
+    {
+        List<string> mounts = new List<string>();
+        if (text == null || text.Length == 0)
+            return mounts;
+        foreach (string part in text.Split('/'))
+        {
+            string value = part.Trim();
+            if (value.Length > 0)
+                mounts.Add(value);
+        }
+        return mounts;
+    }
+
+    private static void RemoveMount(List<string> mounts, string mount)
+    {
+        for (int i = 0; i < mounts.Count; i++)
+        {
+            if (mounts[i] == mount)
+            {
+                mounts.RemoveAt(i);
+                return;
+            }
+        }
+    }
+
+    private static bool AccessoryFits(List<string> free, WeaponAccessoryInfo info)
+    {
+        bool mountOk = info.Mount.Length == 0;
+        bool extraOk = info.ExtraMount.Length == 0;
+        if (mountOk && extraOk)
+            return true;
+        List<string> mounts = SplitMounts(info.Mount);
+        List<string> extras = SplitMounts(info.ExtraMount);
+        List<string> left = new List<string>(free);
+        if (!mountOk && !extraOk && !SameMounts(mounts, extras))
+        {
+            for (int i = left.Count - 1; i >= 0 && (!mountOk || !extraOk); i--)
+            {
+                string slot = left[i];
+                if (!mountOk && mounts.Contains(slot) && !extras.Contains(slot))
+                {
+                    mountOk = true;
+                    left.RemoveAt(i);
+                }
+                else if (!extraOk && extras.Contains(slot) && !mounts.Contains(slot))
+                {
+                    extraOk = true;
+                    left.RemoveAt(i);
+                }
+            }
+        }
+        for (int i = 0; i < left.Count && (!mountOk || !extraOk); i++)
+        {
+            string slot = left[i];
+            if (!mountOk && mounts.Contains(slot))
+            {
+                mountOk = true;
+                left.RemoveAt(i);
+                i--;
+            }
+            else if (!extraOk && extras.Contains(slot))
+            {
+                extraOk = true;
+                left.RemoveAt(i);
+                i--;
+            }
+        }
+        return mountOk && extraOk;
+    }
+
+    private static bool SameMounts(List<string> left, List<string> right)
+    {
+        foreach (string mount in left)
+        {
+            if (!right.Contains(mount))
+                return false;
+        }
+        foreach (string mount in right)
+        {
+            if (!left.Contains(mount))
+                return false;
+        }
+        return true;
+    }
+
+    private static bool AccessoryAllowed(CharacterNode weapon, WeaponAccessoryInfo info)
+    {
+        if (info.Forbidden != null)
+        {
+            foreach (XElement child in info.Forbidden.Elements())
+            {
+                if (RuleMet(weapon, child))
+                    return false;
+            }
+        }
+        if (info.Required != null)
+        {
+            foreach (XElement child in info.Required.Elements())
+            {
+                if (!RuleMet(weapon, child))
+                    return false;
+            }
+        }
+        return true;
+    }
+
+    private static bool RuleMet(CharacterNode weapon, XElement node)
+    {
+        string name = node.Name.LocalName;
+        bool met;
+        if (name == "OR" || name == "or" || name == "oneof")
+        {
+            met = false;
+            bool any = false;
+            foreach (XElement child in node.Elements())
+            {
+                any = true;
+                if (RuleMet(weapon, child))
+                {
+                    met = true;
+                    break;
+                }
+            }
+            if (!any)
+                met = true;
+        }
+        else if (name == "AND" || name == "and" || name == "allof" || name == "required" || name == "forbidden" || name == "weapondetails" || name == "group" || name == "accessorymounts")
+        {
+            met = true;
+            foreach (XElement child in node.Elements())
+            {
+                if (!RuleMet(weapon, child))
+                {
+                    met = false;
+                    break;
+                }
+            }
+        }
+        else if (name == "accessory")
+        {
+            met = false;
+            string expected = node.Value.Trim();
+            foreach (CharacterNode owned in weapon.Children("accessories", "accessory"))
+            {
+                if (owned.Field("name") == expected)
+                {
+                    met = true;
+                    break;
+                }
+            }
+        }
+        else if (name == "mount")
+        {
+            met = false;
+            string expected = node.Value.Trim();
+            foreach (string slot in SplitMounts(WeaponSlotText(weapon)))
+            {
+                if (slot == expected)
+                {
+                    met = true;
+                    break;
+                }
+            }
+        }
+        else
+        {
+            string field = WeaponRuleField(weapon, name);
+            if (field == null)
+                return false;
+            string operation = node.Attribute("operation")?.Value ?? "equals";
+            string expected = node.Value == null ? string.Empty : node.Value.Trim();
+            if (operation == "exists")
+                met = field.Length > 0;
+            else if (operation == "contains")
+                met = field.IndexOf(expected, StringComparison.OrdinalIgnoreCase) >= 0;
+            else if (operation == "doesnotcontain")
+                met = field.IndexOf(expected, StringComparison.OrdinalIgnoreCase) < 0;
+            else if (operation == "lessthanequals" || operation == "greaterthanequals" || operation == "lessthan" || operation == "greaterthan")
+            {
+                if (field.Length == 0)
+                    met = false;
+                else if (operation == "lessthanequals")
+                    met = DecimalOf(field) <= DecimalOf(expected);
+                else if (operation == "greaterthanequals")
+                    met = DecimalOf(field) >= DecimalOf(expected);
+                else if (operation == "lessthan")
+                    met = DecimalOf(field) < DecimalOf(expected);
+                else
+                    met = DecimalOf(field) > DecimalOf(expected);
+            }
+            else
+                met = string.Equals(field, expected, StringComparison.OrdinalIgnoreCase);
+        }
+        if (node.Attribute("NOT") != null)
+            met = !met;
+        return met;
+    }
+
+    private static string WeaponRuleField(CharacterNode weapon, string name)
+    {
+        if (name == "id")
+            return weapon.Field("sourceid");
+        if (name == "weapontype")
+            name = "type";
+        if (name != "category" && name != "name" && name != "ammo" && name != "ammocategory" && name != "spec" && name != "spec2" && name != "conceal" && name != "type" && name != "mode" && name != "damage" && name != "useskill" && name != "accuracy" && name != "reach")
+            return null;
+        string saved = weapon.Field(name);
+        if (saved.Length > 0)
+            return saved;
+        PurchaseItem catalog = WeaponCatalogItem(weapon);
+        if (catalog == null)
+            return string.Empty;
+        if (name == "category")
+            return catalog.Category;
+        if (name == "name")
+            return catalog.Name;
+        if (name == "ammo")
+            return catalog.Ammo;
+        if (name == "ammocategory")
+            return catalog.AmmoCategory;
+        if (name == "spec")
+            return catalog.Spec;
+        if (name == "spec2")
+            return catalog.Spec2;
+        if (name == "conceal")
+            return catalog.Conceal;
+        if (name == "type")
+            return catalog.Type;
+        if (name == "mode")
+            return catalog.Mode;
+        if (name == "damage")
+            return catalog.Damage;
+        if (name == "useskill")
+            return catalog.UseSkill;
+        if (name == "accuracy")
+            return catalog.Accuracy;
+        return catalog.Reach;
+    }
+
+    private static decimal WeaponAccessoryRefund(CharacterNode weapon)
+    {
+        decimal total = 0;
+        foreach (CharacterNode accessory in weapon.Children("accessories", "accessory"))
+        {
+            if (accessory.Field("included") == "True")
+                continue;
+            total += AccessoryPrice(weapon, accessory);
+        }
+        return total;
+    }
+
+    private static decimal AccessoryPrice(CharacterNode weapon, CharacterNode accessory)
+    {
+        if (accessory.Field("included") == "True")
+            return 0;
+        decimal cost = CyberwareFormula(accessory.Field("cost"), (int)DecimalOf(accessory.Field("rating")));
+        string mount = accessory.Field("mount");
+        string extra = accessory.Field("extramount");
+        bool both = mount.Length > 0 && extra.Length > 0;
+        bool found = false;
+        foreach (string slot in SplitMounts(DoubledSlots(weapon)))
+        {
+            if (slot != mount && slot != extra)
+                continue;
+            cost *= 2;
+            if (!both || found)
+                break;
+            found = true;
+        }
+        return cost;
     }
 
     private static void AddGear(List<string> lines, CharacterNode gear, string indent)

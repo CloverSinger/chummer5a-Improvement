@@ -361,6 +361,37 @@ public sealed class CharacterFile
         return new CharacterNode(item);
     }
 
+    public CharacterNode AddWeaponAccessory(CharacterNode weapon, string id, string name, string mount, string extraMount, string addMount, string rc, string maxRating, int rating, string conceal, string avail, string cost, string accuracy, string source, string page)
+    {
+        if (weapon == null || weapon.Element == null)
+            return null;
+        XElement accessories = weapon.Element.Element("accessories");
+        if (accessories == null)
+            weapon.Element.Add(accessories = new XElement("accessories"));
+        XElement item = new XElement("accessory",
+            new XElement("sourceid", id ?? string.Empty),
+            new XElement("guid", Guid.NewGuid().ToString("D")),
+            new XElement("name", name ?? string.Empty),
+            new XElement("mount", mount ?? string.Empty),
+            new XElement("extramount", extraMount ?? string.Empty),
+            new XElement("addmount", addMount ?? string.Empty),
+            new XElement("rc", rc ?? string.Empty),
+            new XElement("maxrating", maxRating ?? string.Empty),
+            new XElement("rating", rating.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new XElement("conceal", conceal ?? string.Empty),
+            new XElement("avail", avail ?? string.Empty),
+            new XElement("cost", cost ?? string.Empty),
+            new XElement("included", "False"),
+            new XElement("equipped", "True"),
+            new XElement("source", source ?? string.Empty),
+            new XElement("page", page ?? string.Empty),
+            new XElement("accuracy", accuracy ?? string.Empty),
+            new XElement("notes"),
+            new XElement("notesColor", "Black"));
+        accessories.Add(item);
+        return new CharacterNode(item);
+    }
+
     public CharacterNode AddDrug(string id, string name, string category, decimal quantity, string cost, string grade, string rating, string threshold, string addictionType, string vectors, string avail, string source, string page)
     {
         if (_character == null)
