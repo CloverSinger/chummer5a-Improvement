@@ -136,7 +136,10 @@ public partial class CharacterWindow : Window
         else
             ShowAttributeEditor(character, SpendKarma, SpendAttributePoints, () => ApplyKnowledge(0, true));
 
-        List(this, "QualityList").ItemsSource = QualityLines(character);
+        if (character.Created)
+            List(this, "QualityList").ItemsSource = QualityLines(character);
+        else
+            ShowQualityEditor(character, SpendKarma);
 
         string[] skillCategories =
         {
@@ -1050,7 +1053,7 @@ public partial class CharacterWindow : Window
         _knowledgeByName = new Dictionary<string, SkillInfo>();
         _groupsByName = new Dictionary<string, string>();
         Dictionary<string, SkillInfo> byId = new Dictionary<string, SkillInfo>(StringComparer.OrdinalIgnoreCase);
-        string path = SkillDataPath();
+        string path = DataFilePath("skills.xml");
         if (path.Length > 0)
         {
             XElement root = XDocument.Load(path).Root;
@@ -1105,12 +1108,12 @@ public partial class CharacterWindow : Window
         return new string[0];
     }
 
-    private static string SkillDataPath()
+    private static string DataFilePath(string file)
     {
         DirectoryInfo dir = new DirectoryInfo(AppContext.BaseDirectory);
         for (int i = 0; i < 6 && dir != null; i++)
         {
-            string candidate = Path.Combine(dir.FullName, "data", "skills.xml");
+            string candidate = Path.Combine(dir.FullName, "data", file);
             if (File.Exists(candidate))
                 return candidate;
             dir = dir.Parent;
@@ -1499,6 +1502,259 @@ public partial class CharacterWindow : Window
         int shownBase = groupBase > 0 ? groupBase : Count(skill.Field("base"));
         int shownKarma = Count(skill.Field("karma")) + groupKarma;
         return SkillName(skill) + "  " + shownBase + " / " + shownKarma;
+    }
+
+    private sealed class QualityInfo
+    {
+        public string Id = string.Empty;
+        public string Name = string.Empty;
+        public int Karma;
+        public string Category = string.Empty;
+        public string Source = string.Empty;
+        public string Page = string.Empty;
+        public bool Contribute = true;
+        public bool NeedsExtra;
+
+        public override string ToString()
+        {
+            return Name + "    " + Karma;
+        }
+    }
+
+    private sealed class QualityRow
+    {
+        public bool Header;
+        public string Text = string.Empty;
+        public CharacterNode Quality;
+    }
+
+    private static List<QualityInfo> _qualityData;
+
+    private void ShowQualityEditor(CharacterFile character, Action<int> spendKarma)
+    {
+        ListBox list = this.FindControl<ListBox>("QualityList");
+        list.ItemTemplate = new FuncDataTemplate<QualityRow>((item, _) =>
+        {
+            if (item == null)
+                return new Panel();
+            if (item.Header)
+                return new TextBlock { Text = item.Text, FontWeight = FontWeight.Bold, Margin = new Thickness(0, 8, 0, 2) };
+            Grid grid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,50,72") };
+            string text = item.Quality.Field("name");
+            string extra = item.Quality.Field("extra");
+            if (extra.Length > 0)
+                text += " (" + extra + ")";
+            AddCell(grid, new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap }, 0);
+            AddCell(grid, new TextBlock { Text = item.Quality.Field("bp"), VerticalAlignment = VerticalAlignment.Center }, 1);
+            if (CanRemoveQuality(item.Quality))
+            {
+                CharacterNode captured = item.Quality;
+                Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
+                remove.Click += (_, __) =>
+                {
+                    int karma = Count(captured.Field("bp"));
+                    bool contribute = captured.Field("contributetobp") != "False";
+                    if (captured.Element.Parent != null)
+                        captured.Element.Remove();
+                    if (contribute)
+                        spendKarma(-karma);
+                    BindQualities(list, character);
+                };
+                AddCell(grid, remove, 2);
+            }
+            return grid;
+        });
+        BindQualities(list, character);
+        Button add = this.FindControl<Button>("AddQuality");
+        add.IsVisible = true;
+        add.Click += async (_, __) =>
+        {
+            QualityInfo chosen = await AskQuality();
+            if (chosen == null)
+                return;
+            string extra = string.Empty;
+            if (chosen.NeedsExtra)
+            {
+                extra = await AskText("Quality", chosen.Name);
+                if (extra == null)
+                    return;
+            }
+            if (character.AddQuality(chosen.Id, chosen.Name, extra, chosen.Karma, chosen.Category, chosen.Source, chosen.Page, chosen.Contribute) == null)
+                return;
+            if (chosen.Contribute)
+                spendKarma(chosen.Karma);
+            BindQualities(list, character);
+        };
+    }
+
+    private static void BindQualities(ListBox list, CharacterFile character)
+    {
+        AvaloniaList<QualityRow> items = new AvaloniaList<QualityRow>();
+        AddQualityGroup(items, character, "Negative");
+        AddQualityGroup(items, character, "Positive");
+        List<string> others = new List<string>();
+        foreach (CharacterNode quality in character.Qualities)
+        {
+            string type = quality.Field("qualitytype");
+            if (type == "Negative" || type == "Positive" || type.Length == 0 || others.Contains(type))
+                continue;
+            others.Add(type);
+        }
+        foreach (string type in others)
+            AddQualityGroup(items, character, type);
+        list.ItemsSource = items;
+    }
+
+    private static void AddQualityGroup(AvaloniaList<QualityRow> items, CharacterFile character, string type)
+    {
+        bool header = false;
+        foreach (CharacterNode quality in character.Qualities)
+        {
+            if (quality.Field("qualitytype") != type)
+                continue;
+            if (!header)
+            {
+                items.Add(new QualityRow { Header = true, Text = type });
+                header = true;
+            }
+            items.Add(new QualityRow { Quality = quality });
+        }
+    }
+
+    private static bool CanRemoveQuality(CharacterNode quality)
+    {
+        string source = quality.Field("qualitysource");
+        return source.Length == 0 || source == "Selected" || source == "MetatypeRemovable";
+    }
+
+    private async Task<QualityInfo> AskQuality()
+    {
+        LoadQualityData();
+        Window dialog = new Window
+        {
+            Title = "Quality",
+            Width = 480,
+            Height = 560,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        List<string> categories = new List<string> { "Negative", "Positive" };
+        foreach (QualityInfo quality in _qualityData)
+        {
+            if (quality.Category.Length > 0 && !categories.Contains(quality.Category))
+                categories.Add(quality.Category);
+        }
+        categories.Add("All");
+        ComboBox category = new ComboBox { ItemsSource = categories, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
+        TextBox filter = new TextBox { Watermark = "Filter" };
+        ListBox choices = new ListBox();
+        void RefreshChoices()
+        {
+            string selected = category.SelectedItem as string ?? "All";
+            string text = filter.Text == null ? string.Empty : filter.Text.Trim();
+            List<QualityInfo> match = new List<QualityInfo>();
+            foreach (QualityInfo quality in _qualityData)
+            {
+                if (selected != "All" && quality.Category != selected)
+                    continue;
+                if (text.Length > 0 && quality.Name.IndexOf(text, StringComparison.OrdinalIgnoreCase) < 0)
+                    continue;
+                match.Add(quality);
+            }
+            choices.ItemsSource = match;
+        }
+        category.SelectionChanged += (_, __) => RefreshChoices();
+        filter.TextChanged += (_, __) => RefreshChoices();
+        RefreshChoices();
+        Button add = new Button { Content = "Add", MinWidth = 72 };
+        Button cancel = new Button { Content = "Cancel", MinWidth = 72 };
+        add.Click += (_, __) => dialog.Close(true);
+        cancel.Click += (_, __) => dialog.Close(false);
+        StackPanel buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(add);
+        DockPanel panel = new DockPanel { Margin = new Thickness(12) };
+        StackPanel top = new StackPanel { Spacing = 8, Margin = new Thickness(0, 0, 0, 8) };
+        DockPanel.SetDock(top, Dock.Top);
+        top.Children.Add(category);
+        top.Children.Add(filter);
+        DockPanel.SetDock(buttons, Dock.Bottom);
+        buttons.Margin = new Thickness(0, 8, 0, 0);
+        panel.Children.Add(top);
+        panel.Children.Add(buttons);
+        panel.Children.Add(choices);
+        dialog.Content = panel;
+        object result = await dialog.ShowDialog<object>(this);
+        if (!(result is bool accepted) || !accepted)
+            return null;
+        return choices.SelectedItem as QualityInfo;
+    }
+
+    private async Task<string> AskText(string title, string prompt)
+    {
+        Window dialog = new Window
+        {
+            Title = title,
+            Width = 420,
+            Height = 180,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            CanResize = false
+        };
+        TextBox value = new TextBox { Watermark = prompt };
+        Button add = new Button { Content = "Add", MinWidth = 72 };
+        Button cancel = new Button { Content = "Cancel", MinWidth = 72 };
+        add.Click += (_, __) => dialog.Close(true);
+        cancel.Click += (_, __) => dialog.Close(false);
+        StackPanel buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(add);
+        StackPanel panel = new StackPanel { Margin = new Thickness(12), Spacing = 8 };
+        panel.Children.Add(new TextBlock { Text = prompt });
+        panel.Children.Add(value);
+        panel.Children.Add(buttons);
+        dialog.Content = panel;
+        object result = await dialog.ShowDialog<object>(this);
+        if (!(result is bool accepted) || !accepted)
+            return null;
+        return value.Text == null ? string.Empty : value.Text.Trim();
+    }
+
+    private static void LoadQualityData()
+    {
+        if (_qualityData != null)
+            return;
+        _qualityData = new List<QualityInfo>();
+        string path = DataFilePath("qualities.xml");
+        if (path.Length == 0)
+            return;
+        XElement qualities = XDocument.Load(path).Root?.Element("qualities");
+        if (qualities == null)
+            return;
+        foreach (XElement quality in qualities.Elements("quality"))
+        {
+            string name = quality.Element("name")?.Value ?? string.Empty;
+            if (name.Length == 0)
+                continue;
+            QualityInfo info = new QualityInfo
+            {
+                Id = quality.Element("id")?.Value ?? string.Empty,
+                Name = name,
+                Category = quality.Element("category")?.Value ?? string.Empty,
+                Source = quality.Element("source")?.Value ?? string.Empty,
+                Page = quality.Element("page")?.Value ?? string.Empty,
+                Contribute = (quality.Element("contributetobp")?.Value ?? string.Empty) != "False"
+            };
+            int.TryParse(quality.Element("karma")?.Value, out info.Karma);
+            XElement bonus = quality.Element("bonus");
+            if (bonus != null)
+            {
+                foreach (XElement child in bonus.Elements())
+                {
+                    info.NeedsExtra = true;
+                    break;
+                }
+            }
+            _qualityData.Add(info);
+        }
     }
 
     private static List<string> QualityLines(CharacterFile character)

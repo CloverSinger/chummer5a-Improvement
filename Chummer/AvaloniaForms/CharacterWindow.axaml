@@ -33,6 +33,7 @@
           </DockPanel>
               <DockPanel Grid.Column="1" Margin="6,0,0,0">
                 <TextBlock DockPanel.Dock="Top" Text="Qualities" FontWeight="Bold" Margin="0,0,0,6"/>
+                <Button x:Name="AddQuality" DockPanel.Dock="Top" Content="Add Quality" HorizontalAlignment="Left" Margin="0,0,0,8" IsVisible="False"/>
                 <ListBox x:Name="QualityList"/>
               </DockPanel>
             </Grid>

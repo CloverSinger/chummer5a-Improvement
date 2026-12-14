@@ -191,6 +191,38 @@ public sealed class CharacterFile
         return string.Empty;
     }
 
+    public CharacterNode AddQuality(string id, string name, string extra, int karma, string category, string source, string page, bool contribute)
+    {
+        if (_character == null)
+            return null;
+        XElement container = _character.Element("qualities");
+        if (container == null)
+            _character.Add(container = new XElement("qualities"));
+        XElement quality = new XElement("quality",
+            new XElement("sourceid", id ?? string.Empty),
+            new XElement("guid", Guid.NewGuid().ToString("D")),
+            new XElement("name", name ?? string.Empty),
+            new XElement("extra", extra ?? string.Empty),
+            new XElement("bp", karma.ToString()),
+            new XElement("implemented", "True"),
+            new XElement("contributetobp", contribute ? "True" : "False"),
+            new XElement("contributetolimit", "False"),
+            new XElement("stagedpurchase", "False"),
+            new XElement("doublecareer", "False"),
+            new XElement("canbuywithspellpoints", "False"),
+            new XElement("metagenic", "False"),
+            new XElement("print", "True"),
+            new XElement("qualitytype", category ?? string.Empty),
+            new XElement("qualitysource", "Selected"),
+            new XElement("mutant", "False"),
+            new XElement("source", source ?? string.Empty),
+            new XElement("page", page ?? string.Empty),
+            new XElement("notes"),
+            new XElement("notesColor", "Black"));
+        container.Add(quality);
+        return new CharacterNode(quality);
+    }
+
     public CharacterNode AddKnowledgeSkill(string name, string category)
     {
         if (_character == null)
