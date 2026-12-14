@@ -325,6 +325,35 @@ public sealed class CharacterFile
         return new CharacterNode(item);
     }
 
+    public CharacterNode AddArmorMod(CharacterNode armor, string id, string name, string category, string armorValue, string capacity, string maxRating, int rating, string avail, string cost, string source, string page)
+    {
+        if (armor == null || armor.Element == null)
+            return null;
+        XElement mods = armor.Element.Element("armormods");
+        if (mods == null)
+            armor.Element.Add(mods = new XElement("armormods"));
+        XElement item = new XElement("armormod",
+            new XElement("sourceid", id ?? string.Empty),
+            new XElement("guid", Guid.NewGuid().ToString("D")),
+            new XElement("name", name ?? string.Empty),
+            new XElement("category", category ?? string.Empty),
+            new XElement("armor", armorValue ?? string.Empty),
+            new XElement("armorcapacity", capacity ?? string.Empty),
+            new XElement("maxrating", maxRating ?? string.Empty),
+            new XElement("rating", rating.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new XElement("avail", avail ?? string.Empty),
+            new XElement("cost", cost ?? string.Empty),
+            new XElement("included", "False"),
+            new XElement("equipped", "True"),
+            new XElement("source", source ?? string.Empty),
+            new XElement("page", page ?? string.Empty),
+            new XElement("extra"),
+            new XElement("notes"),
+            new XElement("notesColor", "Black"));
+        mods.Add(item);
+        return new CharacterNode(item);
+    }
+
     public CharacterNode AddWeapon(string id, string name, string category, string type, string damage, string ap, string mode, string ammo, string accuracy, string reach, string avail, string cost, int rating, string maxRating, string extra, string source, string page)
     {
         if (_character == null)

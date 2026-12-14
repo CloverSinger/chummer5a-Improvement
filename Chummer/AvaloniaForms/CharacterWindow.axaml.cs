@@ -7395,6 +7395,23 @@ public partial class CharacterWindow : Window
         public string AmmoCategory = string.Empty;
         public string Conceal = string.Empty;
         public string UseSkill = string.Empty;
+        public string ForceModCategory = string.Empty;
+        public string AddModCategory = string.Empty;
+    }
+
+    private sealed class ArmorModInfo
+    {
+        public string Id = string.Empty;
+        public string Name = string.Empty;
+        public string Category = string.Empty;
+        public string Armor = string.Empty;
+        public string Capacity = string.Empty;
+        public string Cost = string.Empty;
+        public string Avail = string.Empty;
+        public string Source = string.Empty;
+        public string Page = string.Empty;
+        public int MaxRating;
+        public XElement Required;
     }
 
     private sealed class WeaponAccessoryInfo
@@ -7813,6 +7830,7 @@ public partial class CharacterWindow : Window
     private static List<string> _drugCategories;
     private static List<DrugGradeInfo> _drugGrades;
     private static List<WeaponAccessoryInfo> _accessories;
+    private static List<ArmorModInfo> _armorMods;
 
     private void ShowPurchases(CharacterFile character, Action refresh, PurchaseKind kind)
     {
@@ -7829,9 +7847,10 @@ public partial class CharacterWindow : Window
                 return new TextBlock { Text = item.Text, FontWeight = FontWeight.Bold, Margin = new Thickness(0, 8, 0, 2) };
             bool drug = kind == PurchaseKind.Drug;
             bool weapon = kind == PurchaseKind.Weapon;
+            bool armor = kind == PurchaseKind.Armor;
             CharacterNode captured = item.Item;
             bool accessoryButton = weapon && WeaponAllowsAccessories(captured);
-            Grid grid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse(drug ? "*,160,72" : accessoryButton ? "*,Auto,72" : "*,72") };
+            Grid grid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse(drug ? "*,160,72" : accessoryButton || armor ? "*,Auto,72" : "*,72") };
             StackPanel text = new StackPanel();
             text.Children.Add(new TextBlock { Text = PurchaseText(kind, item.Item), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
             if (weapon)
@@ -7841,6 +7860,14 @@ public partial class CharacterWindow : Window
                 string underbarrel = UnderbarrelText(captured);
                 if (underbarrel.Length > 0)
                     text.Children.Add(new TextBlock { Text = underbarrel, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+            }
+            else if (armor)
+            {
+                foreach (CharacterNode mod in captured.Children("armormods", "armormod"))
+                    text.Children.Add(ArmorModLine(character, captured, mod, list, refresh));
+                string gear = ArmorGearText(captured);
+                if (gear.Length > 0)
+                    text.Children.Add(new TextBlock { Text = gear, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
             }
             else
             {
@@ -7891,12 +7918,21 @@ public partial class CharacterWindow : Window
                 AddCell(grid, addAccessory, 1);
                 removeColumn = 2;
             }
+            else if (armor)
+            {
+                Button addMod = new Button { Content = "Mod", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+                addMod.Click += async (_, __) => await PickArmorMod(character, captured, list, refresh);
+                AddCell(grid, addMod, 1);
+                removeColumn = 2;
+            }
             Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
             remove.Click += (_, __) =>
             {
                 decimal nuyen = PurchasePrice(kind, captured);
                 if (kind == PurchaseKind.Weapon)
                     nuyen += WeaponAccessoryRefund(captured);
+                if (kind == PurchaseKind.Armor)
+                    nuyen += ArmorModRefund(captured);
                 if (captured.Element.Parent != null)
                     captured.Element.Remove();
                 SpendNuyen(character, nuyen, refresh);
@@ -7917,7 +7953,16 @@ public partial class CharacterWindow : Window
             PurchaseItem selected = choice.Item;
             CharacterNode added = null;
             if (kind == PurchaseKind.Armor)
+            {
                 added = character.AddArmor(selected.Id, selected.Name, selected.Category, selected.Armor, selected.ArmorCapacity, selected.Avail, choice.Cost, choice.Rating, selected.MaxRating, choice.Extra, selected.Source, selected.Page);
+                if (added != null)
+                {
+                    if (selected.ForceModCategory.Length > 0)
+                        added.SetField("forcemodcategory", selected.ForceModCategory);
+                    if (selected.AddModCategory.Length > 0)
+                        added.SetField("addmodcategory", selected.AddModCategory);
+                }
+            }
             else if (kind == PurchaseKind.Weapon)
             {
                 added = character.AddWeapon(selected.Id, selected.Name, selected.Category, selected.Type, selected.Damage, selected.Ap, selected.Mode, selected.Ammo, selected.Accuracy, selected.Reach, selected.Avail, choice.Cost, choice.Rating, selected.MaxRating, choice.Extra, selected.Source, selected.Page);
@@ -8311,6 +8356,7 @@ public partial class CharacterWindow : Window
         _vehicleCategories = new List<string>();
         _drugGrades = new List<DrugGradeInfo>();
         _accessories = new List<WeaponAccessoryInfo>();
+        _armorMods = new List<ArmorModInfo>();
         LoadPurchaseFile("armor.xml", "armors", "armor", _armor, _armorCategories, true, false);
         LoadPurchaseFile("weapons.xml", "weapons", "weapon", _weapons, _weaponCategories, true, true);
         LoadPurchaseFile("drugs.xml", "drugs", "drug", _drugs, _drugCategories, false, false);
@@ -8328,6 +8374,8 @@ public partial class CharacterWindow : Window
             return;
         if (weapon)
             LoadWeaponAccessories(root);
+        if (file == "armor.xml")
+            LoadArmorMods(root);
         if (file == "drugs.xml")
         {
             XElement grades = root.Element("grades");
@@ -8415,6 +8463,11 @@ public partial class CharacterWindow : Window
                 item.AmmoCategory = node.Element("ammocategory")?.Value ?? string.Empty;
                 item.Conceal = node.Element("conceal")?.Value ?? string.Empty;
                 item.UseSkill = node.Element("useskill")?.Value ?? string.Empty;
+            }
+            if (file == "armor.xml")
+            {
+                item.ForceModCategory = node.Element("forcemodcategory")?.Value ?? string.Empty;
+                item.AddModCategory = node.Element("addmodcategory")?.Value ?? string.Empty;
             }
             XElement bonus = node.Element("bonus");
             if (bonus != null)
@@ -9041,6 +9094,397 @@ public partial class CharacterWindow : Window
             found = true;
         }
         return cost;
+    }
+
+    private static void LoadArmorMods(XElement root)
+    {
+        if (_armorMods == null)
+            _armorMods = new List<ArmorModInfo>();
+        XElement mods = root.Element("mods");
+        if (mods == null)
+            return;
+        foreach (XElement node in mods.Elements("mod"))
+        {
+            if (node.Element("hide") != null)
+                continue;
+            string name = node.Element("name")?.Value ?? string.Empty;
+            if (name.Length == 0)
+                continue;
+            int max = 0;
+            int.TryParse(node.Element("maxrating")?.Value, out max);
+            if (max < 0)
+                max = 0;
+            _armorMods.Add(new ArmorModInfo
+            {
+                Id = node.Element("id")?.Value ?? string.Empty,
+                Name = name,
+                Category = node.Element("category")?.Value ?? string.Empty,
+                Armor = node.Element("armor")?.Value ?? string.Empty,
+                Capacity = node.Element("armorcapacity")?.Value ?? string.Empty,
+                Cost = node.Element("cost")?.Value ?? "0",
+                Avail = node.Element("avail")?.Value ?? string.Empty,
+                Source = node.Element("source")?.Value ?? string.Empty,
+                Page = node.Element("page")?.Value ?? string.Empty,
+                MaxRating = max,
+                Required = node.Element("required")
+            });
+        }
+    }
+
+    private static Control ArmorModLine(CharacterFile character, CharacterNode armor, CharacterNode mod, ListBox list, Action refresh)
+    {
+        bool included = mod.Field("included") == "True";
+        string label = ArmorModLabel(mod);
+        if (included)
+            return new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(16, 2, 0, 0) };
+        Grid row = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,72"), Margin = new Thickness(16, 2, 0, 0) };
+        AddCell(row, new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center }, 0);
+        Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
+        CharacterNode captured = mod;
+        remove.Click += (_, __) =>
+        {
+            decimal nuyen = ArmorModPrice(armor, captured);
+            if (captured.Element.Parent != null)
+                captured.Element.Remove();
+            SpendNuyen(character, nuyen, refresh);
+            BindPurchases(list, character, PurchaseKind.Armor);
+        };
+        AddCell(row, remove, 1);
+        return row;
+    }
+
+    private static string ArmorModLabel(CharacterNode mod)
+    {
+        string name = mod.Field("name");
+        int rating = (int)DecimalOf(mod.Field("rating"));
+        if (rating > 0)
+            name += " " + rating.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return name;
+    }
+
+    private static string ArmorGearText(CharacterNode armor)
+    {
+        StringBuilder text = new StringBuilder();
+        foreach (CharacterNode gear in armor.Children("gears", "gear"))
+            AppendChild(text, GearText(gear));
+        return text.ToString();
+    }
+
+    private async Task PickArmorMod(CharacterFile character, CharacterNode armor, ListBox list, Action refresh)
+    {
+        LoadPurchases();
+        decimal baseCapacity = ArmorBaseCapacity(armor);
+        decimal remaining = ArmorCapacityRemaining(armor);
+        List<CatalogItem> choices = new List<CatalogItem>();
+        foreach (ArmorModInfo info in _armorMods)
+        {
+            if (!ArmorModAllowed(armor, info))
+                continue;
+            if (!ArmorModFits(info, baseCapacity, remaining))
+                continue;
+            choices.Add(new CatalogItem { Id = info.Id, Name = info.Name });
+        }
+        choices.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.OrdinalIgnoreCase));
+        if (choices.Count == 0)
+        {
+            await ArmorNotice("No mods fit this armor.");
+            return;
+        }
+        CatalogItem picked = await AskCatalog("Armor Mod", choices);
+        if (picked == null)
+            return;
+        ArmorModInfo selected = null;
+        foreach (ArmorModInfo info in _armorMods)
+        {
+            if (info.Id == picked.Id)
+            {
+                selected = info;
+                break;
+            }
+        }
+        if (selected == null)
+            return;
+        int rating = 0;
+        int maxFit = ArmorModMaxFit(selected, baseCapacity, remaining);
+        if (selected.MaxRating > 1)
+        {
+            if (maxFit < 1)
+                return;
+            decimal? pickedRating = await AskNumber("Rating", selected.Name, 1, maxFit, 1, true);
+            if (!pickedRating.HasValue)
+                return;
+            rating = (int)pickedRating.Value;
+        }
+        string costText = ArmorModCostText(armor, selected.Cost);
+        if (costText.StartsWith("Variable(", StringComparison.Ordinal) && costText.EndsWith(")"))
+        {
+            string span = costText.Substring("Variable(".Length, costText.Length - "Variable(".Length - 1);
+            int hyphen = span.IndexOf('-');
+            decimal minimum = 0;
+            decimal maximum = 1000000;
+            if (hyphen >= 0)
+            {
+                minimum = DecimalOf(span.Substring(0, hyphen));
+                maximum = DecimalOf(span.Substring(hyphen + 1));
+            }
+            else
+                minimum = DecimalOf(span);
+            if (maximum > 1000000)
+                maximum = 1000000;
+            decimal? pickedCost = await AskNumber("Cost", selected.Name, minimum, maximum, minimum, false);
+            if (!pickedCost.HasValue)
+                return;
+            costText = PointText(pickedCost.Value);
+        }
+        CharacterNode added = character.AddArmorMod(armor, selected.Id, selected.Name, selected.Category, selected.Armor, selected.Capacity, selected.MaxRating.ToString(System.Globalization.CultureInfo.InvariantCulture), rating, selected.Avail, costText, selected.Source, selected.Page);
+        if (added == null)
+            return;
+        SpendNuyen(character, -ArmorModPrice(armor, added), refresh);
+        BindPurchases(list, character, PurchaseKind.Armor);
+    }
+
+    private async Task ArmorNotice(string message)
+    {
+        Window empty = new Window
+        {
+            Title = "Armor Mod",
+            Width = 360,
+            Height = 140,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            CanResize = false
+        };
+        Button close = new Button { Content = "OK", MinWidth = 72, HorizontalAlignment = HorizontalAlignment.Right };
+        close.Click += (_, __) => empty.Close();
+        StackPanel notice = new StackPanel { Margin = new Thickness(12), Spacing = 12 };
+        notice.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap });
+        notice.Children.Add(close);
+        empty.Content = notice;
+        await empty.ShowDialog(this);
+    }
+
+    private static PurchaseItem ArmorCatalogItem(CharacterNode armor)
+    {
+        string id = armor.Field("sourceid");
+        if (id.Length == 0 || _armor == null)
+            return null;
+        foreach (PurchaseItem item in _armor)
+        {
+            if (item.Id == id)
+                return item;
+        }
+        return null;
+    }
+
+    private static decimal ArmorBaseCapacity(CharacterNode armor)
+    {
+        string text = armor.Field("armorcapacity");
+        if (text.Length == 0)
+        {
+            PurchaseItem catalog = ArmorCatalogItem(armor);
+            text = catalog == null ? string.Empty : catalog.ArmorCapacity;
+        }
+        return CyberwareFormula(text, (int)DecimalOf(armor.Field("rating")));
+    }
+
+    private static decimal ArmorCapacityRemaining(CharacterNode armor)
+    {
+        decimal baseCapacity = ArmorBaseCapacity(armor);
+        decimal extra = 0;
+        decimal used = 0;
+        foreach (CharacterNode mod in armor.Children("armormods", "armormod"))
+        {
+            decimal cost = ArmorModCapacityCost(mod.Field("armorcapacity"), (int)DecimalOf(mod.Field("rating")), baseCapacity);
+            if (cost < 0)
+                extra += -cost;
+            else if (mod.Field("included") != "True")
+                used += cost;
+        }
+        return baseCapacity + extra - used;
+    }
+
+    private static bool ArmorModFits(ArmorModInfo info, decimal baseCapacity, decimal remaining)
+    {
+        return ArmorModMaxFit(info, baseCapacity, remaining) >= 0;
+    }
+
+    private static int ArmorModMaxFit(ArmorModInfo info, decimal baseCapacity, decimal remaining)
+    {
+        if (info.MaxRating <= 1)
+            return ArmorModCapacityCost(info.Capacity, info.Capacity.IndexOf("Rating", StringComparison.Ordinal) >= 0 ? 1 : 0, baseCapacity) <= remaining ? 0 : -1;
+        int best = -1;
+        for (int rating = 1; rating <= info.MaxRating; rating++)
+        {
+            if (ArmorModCapacityCost(info.Capacity, rating, baseCapacity) <= remaining)
+                best = rating;
+        }
+        return best;
+    }
+
+    private static decimal ArmorModCapacityCost(string formula, int rating, decimal armorCapacity)
+    {
+        if (string.IsNullOrWhiteSpace(formula))
+            return 0;
+        string text = formula.Trim();
+        if (text.StartsWith("[", StringComparison.Ordinal) && text.EndsWith("]", StringComparison.Ordinal) && text.IndexOf('[', 1) < 0)
+            text = text.Substring(1, text.Length - 2);
+        text = text.Replace("Capacity", PointText(armorCapacity));
+        text = ReplaceModulo(text);
+        int fixedAt = text.IndexOf("FixedValues(", StringComparison.Ordinal);
+        if (fixedAt >= 0)
+        {
+            int start = fixedAt + "FixedValues(".Length;
+            int end = text.IndexOf(')', start);
+            if (end > start)
+            {
+                string[] parts = text.Substring(start, end - start).Split(',');
+                int index = rating - 1;
+                if (index < 0)
+                    index = 0;
+                if (index >= parts.Length)
+                    index = parts.Length - 1;
+                text = text.Substring(0, fixedAt) + parts[index].Trim().Trim('[', ']') + text.Substring(end + 1);
+            }
+        }
+        return CyberwareFormula(text, rating);
+    }
+
+    private static string ReplaceModulo(string text)
+    {
+        int at = text.IndexOf(" mod ", StringComparison.Ordinal);
+        while (at >= 0)
+        {
+            int left = at - 1;
+            while (left >= 0 && (char.IsDigit(text[left]) || text[left] == '.'))
+                left--;
+            int right = at + 5;
+            int end = right;
+            while (end < text.Length && (char.IsDigit(text[end]) || text[end] == '.'))
+                end++;
+            if (left + 1 >= at || end <= right)
+                break;
+            decimal dividend = DecimalOf(text.Substring(left + 1, at - left - 1));
+            decimal divisor = DecimalOf(text.Substring(right, end - right));
+            decimal result = divisor == 0 ? 0 : dividend % divisor;
+            text = text.Substring(0, left + 1) + PointText(result) + text.Substring(end);
+            at = text.IndexOf(" mod ", StringComparison.Ordinal);
+        }
+        return text;
+    }
+
+    private static string ArmorModCostText(CharacterNode armor, string cost)
+    {
+        if (cost == null)
+            return "0";
+        string armorCost = PointText(CyberwareFormula(armor.Field("cost"), (int)DecimalOf(armor.Field("rating"))));
+        string armorRating = armor.Field("armor");
+        if (armorRating.Length == 0)
+            armorRating = "0";
+        string text = cost.Replace("Armor Cost", armorCost).Replace("Armor Rating", armorRating);
+        return text;
+    }
+
+    private static bool ArmorModAllowed(CharacterNode armor, ArmorModInfo info)
+    {
+        if (!ArmorModCategoryFits(armor, info))
+            return false;
+        if (info.Required == null)
+            return true;
+        foreach (XElement child in info.Required.Elements())
+        {
+            if (!ArmorRuleMet(armor, child))
+                return false;
+        }
+        return true;
+    }
+
+    private static bool ArmorModCategoryFits(CharacterNode armor, ArmorModInfo info)
+    {
+        PurchaseItem catalog = ArmorCatalogItem(armor);
+        string force = armor.Field("forcemodcategory");
+        if (force.Length == 0 && catalog != null)
+            force = catalog.ForceModCategory;
+        if (force.Length > 0)
+            return CategoryListHas(force, info.Category);
+        if (info.Category.Length == 0 || info.Category == "General")
+            return true;
+        if (info.Category == armor.Field("category") || info.Category == armor.Field("name"))
+            return true;
+        string add = armor.Field("addmodcategory");
+        if (add.Length == 0 && catalog != null)
+            add = catalog.AddModCategory;
+        return CategoryListHas(add, info.Category);
+    }
+
+    private static bool CategoryListHas(string list, string value)
+    {
+        if (list == null || list.Length == 0 || value.Length == 0)
+            return false;
+        foreach (string part in list.Split(','))
+        {
+            if (part.Trim() == value)
+                return true;
+        }
+        return false;
+    }
+
+    private static bool ArmorRuleMet(CharacterNode armor, XElement node)
+    {
+        string name = node.Name.LocalName;
+        if (name == "oneof" || name == "OR" || name == "or")
+        {
+            bool any = false;
+            foreach (XElement child in node.Elements())
+            {
+                any = true;
+                if (ArmorRuleMet(armor, child))
+                    return true;
+            }
+            return !any;
+        }
+        if (name == "parentdetails" || name == "AND" || name == "and" || name == "allof")
+        {
+            foreach (XElement child in node.Elements())
+            {
+                if (!ArmorRuleMet(armor, child))
+                    return false;
+            }
+            return true;
+        }
+        if (name == "armormod")
+        {
+            string expected = node.Value.Trim();
+            foreach (CharacterNode mod in armor.Children("armormods", "armormod"))
+            {
+                if (mod.Field("name") == expected)
+                    return true;
+            }
+            return false;
+        }
+        if (name == "name")
+            return string.Equals(armor.Field("name"), node.Value.Trim(), StringComparison.OrdinalIgnoreCase);
+        if (name == "category")
+            return string.Equals(armor.Field("category"), node.Value.Trim(), StringComparison.OrdinalIgnoreCase);
+        return false;
+    }
+
+    private static decimal ArmorModRefund(CharacterNode armor)
+    {
+        decimal total = 0;
+        foreach (CharacterNode mod in armor.Children("armormods", "armormod"))
+        {
+            if (mod.Field("included") == "True")
+                continue;
+            total += ArmorModPrice(armor, mod);
+        }
+        return total;
+    }
+
+    private static decimal ArmorModPrice(CharacterNode armor, CharacterNode mod)
+    {
+        if (mod.Field("included") == "True")
+            return 0;
+        string cost = ArmorModCostText(armor, mod.Field("cost"));
+        return CyberwareFormula(cost, (int)DecimalOf(mod.Field("rating")));
     }
 
     private static void AddGear(List<string> lines, CharacterNode gear, string indent)
