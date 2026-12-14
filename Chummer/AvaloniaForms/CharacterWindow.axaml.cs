@@ -346,7 +346,7 @@ public partial class CharacterWindow : Window
         List(this, "PowerList").ItemsSource = Lines(character.Powers, "extra", "rating");
         List(this, "ComplexFormList").ItemsSource = Lines(character.ComplexForms, "target", "duration", "fv");
         List(this, "CritterPowerList").ItemsSource = Lines(character.CritterPowers, "extra");
-        List(this, "LimitList").ItemsSource = Lines(character.LimitModifiers, "limit", "bonus", "condition");
+        RefreshLimits(character);
         ShowInitiation(character, SpendKarma, () =>
         {
             if (character.Created)
@@ -491,7 +491,12 @@ public partial class CharacterWindow : Window
                 spendKarma,
                 delta => spendAttributePoints(special, delta),
                 null,
-                abbrev == "INT" || abbrev == "LOG" ? refreshKnowledge : null));
+                () =>
+                {
+                    RefreshLimits(character);
+                    if (abbrev == "INT" || abbrev == "LOG")
+                        refreshKnowledge();
+                }));
         }
     }
 
@@ -1739,6 +1744,67 @@ public partial class CharacterWindow : Window
             if (item.Element.Parent != null)
                 item.Element.Remove();
         }
+    }
+
+    private void RefreshLimits(CharacterFile character)
+    {
+        int physical = DivAwayFromZero(AttributeTotal(character, "STR") * 2 + AttributeTotal(character, "BOD") + AttributeTotal(character, "REA"), 3);
+        int mental = DivAwayFromZero(AttributeTotal(character, "LOG") * 2 + AttributeTotal(character, "INT") + AttributeTotal(character, "WIL"), 3);
+        int social = DivAwayFromZero(AttributeTotal(character, "CHA") * 2 + AttributeTotal(character, "WIL") + RoundedEssence(character), 3);
+        List<string> lines = new List<string>();
+        AddLimit(lines, character, "Physical", physical);
+        AddLimit(lines, character, "Mental", mental);
+        AddLimit(lines, character, "Social", social);
+        AddLimit(lines, character, "Astral", Math.Max(mental, social));
+        // foreach (CharacterNode modifier in character.LimitModifiers)
+        // {
+        //     string limit = modifier.Field("limit");
+        //     if (limit == "Physical" || limit == "Mental" || limit == "Social" || limit == "Astral")
+        //         continue;
+        //     lines.Add("    " + LimitModifierText(modifier));
+        // }
+        List(this, "LimitList").ItemsSource = lines;
+    }
+
+    private static void AddLimit(List<string> lines, CharacterFile character, string name, int value)
+    {
+        lines.Add(name + "    " + value);
+        foreach (CharacterNode modifier in character.LimitModifiers)
+        {
+            if (modifier.Field("limit") != name)
+                continue;
+            lines.Add("    " + LimitModifierText(modifier));
+        }
+    }
+
+    private static string LimitModifierText(CharacterNode modifier)
+    {
+        string bonus = modifier.Field("bonus");
+        string shown = bonus;
+        if (int.TryParse(bonus, out int value))
+            shown = value >= 0 ? "+" + value : value.ToString();
+        string text = modifier.Field("name") + " [" + shown + "]";
+        string condition = modifier.Field("condition");
+        if (condition.Length > 0)
+            text += " (" + condition + ")";
+        return text;
+    }
+
+    private static int RoundedEssence(CharacterFile character)
+    {
+        if (!decimal.TryParse(character.TotalEssence, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out decimal essence)
+            && !decimal.TryParse(character.TotalEssence, out essence))
+            return 0;
+        return (int)(essence >= 0 ? decimal.Ceiling(essence) : decimal.Floor(essence));
+    }
+
+    private static int DivAwayFromZero(int value, int divisor)
+    {
+        if (value == 0 || divisor == 0)
+            return 0;
+        int parityA = value > 0 ? 1 : -1;
+        int parityB = divisor > 0 ? 1 : -1;
+        return (value - parityA + parityA * parityB * divisor) / divisor;
     }
 
     private static int AttributeTotal(CharacterFile character, string abbrev)
