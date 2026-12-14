@@ -340,7 +340,7 @@ public sealed class CharacterFile
         return new CharacterNode(program);
     }
 
-    public CharacterNode AddCyberware(string id, string name, string category, string ess, string capacity, string avail, string cost, string weight, string source, string page, string mounts, string plugs, string blocks, string forced, int rating, string minRating, string maxRating, string ratingLabel, string subsystems, string grade, string extra, string forceGrade, bool addToParentEss, bool addToParentCapacity, bool geneware, string deviceRating)
+    public CharacterNode AddCyberware(string id, string name, string category, string ess, string capacity, string avail, string cost, string weight, string source, string page, string mounts, string plugs, string blocks, string forced, int rating, string minRating, string maxRating, string ratingLabel, string subsystems, string grade, string extra, string forceGrade, bool addToParentEss, bool addToParentCapacity, bool geneware, string deviceRating, string improvementSource)
     {
         if (_character == null)
             return null;
@@ -386,7 +386,7 @@ public sealed class CharacterFile
             new XElement("pairbonus"),
             new XElement("wirelessbonus"),
             new XElement("wirelesspairbonus"),
-            new XElement("improvementsource", "Cyberware"),
+            new XElement("improvementsource", improvementSource ?? "Cyberware"),
             new XElement("pairinclude", new XElement("name", name ?? string.Empty)),
             new XElement("wirelesspairinclude"),
             new XElement("notes"),

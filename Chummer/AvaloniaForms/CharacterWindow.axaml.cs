@@ -5418,6 +5418,7 @@ public partial class CharacterWindow : Window
         public bool AddToParentCapacity;
         public bool Geneware;
         public bool NeedsExtra;
+        public bool Bioware;
         public List<string> BannedGrades = new List<string>();
     }
 
@@ -5437,7 +5438,9 @@ public partial class CharacterWindow : Window
 
     private static List<CyberwareInfo> _cyberware;
     private static List<CyberwareGrade> _cyberwareGrades;
+    private static List<CyberwareGrade> _biowareGrades;
     private static List<string> _cyberwareCategories;
+    private static List<string> _biowareCategories;
 
     private void ShowCyberwares(CharacterFile character, Action refresh)
     {
@@ -5476,103 +5479,107 @@ public partial class CharacterWindow : Window
             return grid;
         });
         BindCyberwares(list, character);
-        this.FindControl<Button>("AddCyberware").Click += async (_, __) =>
+        this.FindControl<Button>("AddCyberware").Click += async (_, __) => await AddWare(character, list, refresh, false);
+        this.FindControl<Button>("AddBioware").Click += async (_, __) => await AddWare(character, list, refresh, true);
+    }
+
+    private async Task AddWare(CharacterFile character, ListBox list, Action refresh, bool bioware)
+    {
+        LoadCyberware();
+        string title = bioware ? "Bioware" : "Cyberware";
+        List<CatalogItem> categories = new List<CatalogItem>();
+        foreach (string category in bioware ? _biowareCategories : _cyberwareCategories)
         {
-            LoadCyberware();
-            List<CatalogItem> categories = new List<CatalogItem>();
-            foreach (string category in _cyberwareCategories)
+            if (!CyberwareCategoryAvailable(character, category, bioware))
+                continue;
+            categories.Add(new CatalogItem { Name = category });
+        }
+        CatalogItem categoryChoice = await AskCatalog("Category", categories);
+        if (categoryChoice == null)
+            return;
+        List<CatalogItem> choices = new List<CatalogItem>();
+        foreach (CyberwareInfo info in _cyberware)
+        {
+            if (info.Bioware != bioware || info.Category != categoryChoice.Name)
+                continue;
+            if (GradesFor(character, info).Count == 0)
+                continue;
+            choices.Add(new CatalogItem { Id = info.Id, Name = info.Name, Source = info.Source, Page = info.Page });
+        }
+        choices.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.CurrentCultureIgnoreCase));
+        CatalogItem chosen = await AskCatalog(title, choices);
+        if (chosen == null)
+            return;
+        CyberwareInfo selected = null;
+        foreach (CyberwareInfo info in _cyberware)
+        {
+            if (info.Bioware == bioware && (info.Id == chosen.Id || info.Name == chosen.Name))
             {
-                if (!CyberwareCategoryAvailable(character, category))
-                    continue;
-                categories.Add(new CatalogItem { Name = category });
+                selected = info;
+                break;
             }
-            CatalogItem categoryChoice = await AskCatalog("Category", categories);
-            if (categoryChoice == null)
+        }
+        if (selected == null)
+            return;
+        List<CatalogItem> gradeChoices = new List<CatalogItem>();
+        foreach (CyberwareGrade grade in GradesFor(character, selected))
+            gradeChoices.Add(new CatalogItem { Name = grade.Name });
+        CatalogItem gradeChoice = await AskCatalog("Grade", gradeChoices);
+        if (gradeChoice == null)
+            return;
+        int rating = 0;
+        int maxRating = Count(selected.MaxRating);
+        if (maxRating > 0)
+        {
+            int minRating = Count(selected.MinRating);
+            if (minRating <= 0)
+                minRating = 1;
+            decimal? picked = await AskNumber(selected.RatingLabel.Length == 0 ? "Rating" : selected.RatingLabel, selected.Name, minRating, maxRating, minRating, true);
+            if (!picked.HasValue)
                 return;
-            List<CatalogItem> choices = new List<CatalogItem>();
-            foreach (CyberwareInfo info in _cyberware)
-            {
-                if (info.Category != categoryChoice.Name)
-                    continue;
-                if (GradesFor(character, info).Count == 0)
-                    continue;
-                choices.Add(new CatalogItem { Id = info.Id, Name = info.Name, Source = info.Source, Page = info.Page });
-            }
-            choices.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.CurrentCultureIgnoreCase));
-            CatalogItem chosen = await AskCatalog("Cyberware", choices);
-            if (chosen == null)
+            rating = (int)picked.Value;
+        }
+        string extra = string.Empty;
+        if (selected.NeedsExtra)
+        {
+            extra = await AskText(title, selected.Name);
+            if (extra == null)
                 return;
-            CyberwareInfo selected = null;
-            foreach (CyberwareInfo info in _cyberware)
+        }
+        string cost = selected.Cost;
+        if (cost.StartsWith("Variable(", StringComparison.Ordinal) && cost.EndsWith(")"))
+        {
+            string span = cost.Substring("Variable(".Length, cost.Length - "Variable(".Length - 1);
+            int hyphen = span.IndexOf('-');
+            decimal minimum = 0;
+            decimal maximum = 1000000;
+            if (hyphen >= 0)
             {
-                if (info.Id == chosen.Id || info.Name == chosen.Name)
-                {
-                    selected = info;
-                    break;
-                }
+                minimum = DecimalOf(span.Substring(0, hyphen));
+                maximum = DecimalOf(span.Substring(hyphen + 1));
             }
-            if (selected == null)
+            else
+                minimum = DecimalOf(span);
+            if (maximum > 1000000)
+                maximum = 1000000;
+            decimal? picked = await AskNumber("Cost", selected.Name, minimum, maximum, minimum, false);
+            if (!picked.HasValue)
                 return;
-            List<CatalogItem> gradeChoices = new List<CatalogItem>();
-            foreach (CyberwareGrade grade in GradesFor(character, selected))
-                gradeChoices.Add(new CatalogItem { Name = grade.Name });
-            CatalogItem gradeChoice = await AskCatalog("Grade", gradeChoices);
-            if (gradeChoice == null)
-                return;
-            int rating = 0;
-            int maxRating = Count(selected.MaxRating);
-            if (maxRating > 0)
-            {
-                int minRating = Count(selected.MinRating);
-                if (minRating <= 0)
-                    minRating = 1;
-                decimal? picked = await AskNumber(selected.RatingLabel.Length == 0 ? "Rating" : selected.RatingLabel, selected.Name, minRating, maxRating, minRating, true);
-                if (!picked.HasValue)
-                    return;
-                rating = (int)picked.Value;
-            }
-            string extra = string.Empty;
-            if (selected.NeedsExtra)
-            {
-                extra = await AskText("Cyberware", selected.Name);
-                if (extra == null)
-                    return;
-            }
-            string cost = selected.Cost;
-            if (cost.StartsWith("Variable(", StringComparison.Ordinal) && cost.EndsWith(")"))
-            {
-                string span = cost.Substring("Variable(".Length, cost.Length - "Variable(".Length - 1);
-                int hyphen = span.IndexOf('-');
-                decimal minimum = 0;
-                decimal maximum = 1000000;
-                if (hyphen >= 0)
-                {
-                    minimum = DecimalOf(span.Substring(0, hyphen));
-                    maximum = DecimalOf(span.Substring(hyphen + 1));
-                }
-                else
-                    minimum = DecimalOf(span);
-                if (maximum > 1000000)
-                    maximum = 1000000;
-                decimal? picked = await AskNumber("Cost", selected.Name, minimum, maximum, minimum, false);
-                if (!picked.HasValue)
-                    return;
-                cost = PointText(picked.Value);
-            }
-            if (character.AddCyberware(selected.Id, selected.Name, selected.Category, selected.Ess, selected.Capacity, selected.Avail, cost, selected.Weight, selected.Source, selected.Page, selected.Mounts, selected.Plugs, selected.Blocks, selected.Forced, rating, selected.MinRating, selected.MaxRating, selected.RatingLabel, selected.Subsystems, gradeChoice.Name, extra, selected.ForceGrade, selected.AddToParentEss, selected.AddToParentCapacity, selected.Geneware, selected.DeviceRating) == null)
-                return;
-            CharacterNode added = null;
-            foreach (CharacterNode ware in character.Cyberwares)
-                added = ware;
-            if (added != null)
-            {
-                SpendNuyen(character, -CyberwareNuyen(added), null);
-                AdjustEssence(character, -CyberwareEssence(added));
-            }
-            if (refresh != null)
-                refresh();
-            BindCyberwares(list, character);
-        };
+            cost = PointText(picked.Value);
+        }
+        if (character.AddCyberware(selected.Id, selected.Name, selected.Category, selected.Ess, selected.Capacity, selected.Avail, cost, selected.Weight, selected.Source, selected.Page, selected.Mounts, selected.Plugs, selected.Blocks, selected.Forced, rating, selected.MinRating, selected.MaxRating, selected.RatingLabel, selected.Subsystems, gradeChoice.Name, extra, selected.ForceGrade, selected.AddToParentEss, selected.AddToParentCapacity, selected.Geneware, selected.DeviceRating, bioware ? "Bioware" : "Cyberware") == null)
+            return;
+        CharacterNode added = null;
+        foreach (CharacterNode ware in character.Cyberwares)
+            added = ware;
+        if (added != null)
+        {
+            SpendNuyen(character, -CyberwareNuyen(added), null);
+            AdjustEssence(character, -CyberwareEssence(added));
+        }
+        if (refresh != null)
+            refresh();
+        BindCyberwares(list, character);
     }
 
     private static void BindCyberwares(ListBox list, CharacterFile character)
@@ -5581,6 +5588,8 @@ public partial class CharacterWindow : Window
         AvaloniaList<CyberwareRow> items = new AvaloniaList<CyberwareRow>();
         List<CharacterNode> remaining = new List<CharacterNode>(character.Cyberwares);
         foreach (string category in _cyberwareCategories)
+            AddCyberwareGroup(items, remaining, category);
+        foreach (string category in _biowareCategories)
             AddCyberwareGroup(items, remaining, category);
         while (remaining.Count > 0)
         {
@@ -5608,11 +5617,11 @@ public partial class CharacterWindow : Window
             items.Add(new CyberwareRow { Ware = ware });
     }
 
-    private static bool CyberwareCategoryAvailable(CharacterFile character, string category)
+    private static bool CyberwareCategoryAvailable(CharacterFile character, string category, bool bioware)
     {
         foreach (CyberwareInfo info in _cyberware)
         {
-            if (info.Category == category && GradesFor(character, info).Count > 0)
+            if (info.Bioware == bioware && info.Category == category && GradesFor(character, info).Count > 0)
                 return true;
         }
         return false;
@@ -5676,7 +5685,7 @@ public partial class CharacterWindow : Window
 
     private static decimal CyberwareNuyen(CharacterNode ware)
     {
-        CyberwareGrade grade = FindGrade(ware.Field("grade"));
+        CyberwareGrade grade = FindGrade(ware);
         decimal cost = CyberwareFormula(ware.Field("cost"), Count(ware.Field("rating")));
         if (grade != null)
             cost *= grade.Cost;
@@ -5693,7 +5702,7 @@ public partial class CharacterWindow : Window
     {
         if (ware.Field("parentid").Length > 0 && ware.Field("addtoparentess") != "True")
             return 0;
-        CyberwareGrade grade = FindGrade(ware.Field("grade"));
+        CyberwareGrade grade = FindGrade(ware);
         decimal essence = CyberwareFormula(ware.Field("ess"), Count(ware.Field("rating")));
         if (grade != null)
             essence *= grade.Ess;
@@ -5706,10 +5715,12 @@ public partial class CharacterWindow : Window
         return essence;
     }
 
-    private static CyberwareGrade FindGrade(string name)
+    private static CyberwareGrade FindGrade(CharacterNode ware)
     {
         LoadCyberware();
-        foreach (CyberwareGrade grade in _cyberwareGrades)
+        string name = ware.Field("grade");
+        List<CyberwareGrade> grades = ware.Field("improvementsource") == "Bioware" ? _biowareGrades : _cyberwareGrades;
+        foreach (CyberwareGrade grade in grades)
         {
             if (grade.Name == name)
                 return grade;
@@ -5738,7 +5749,8 @@ public partial class CharacterWindow : Window
     private static List<CyberwareGrade> GradesFor(CharacterFile character, CyberwareInfo info)
     {
         LoadCyberware();
-        bool adapsin = HasWare(character, "Adapsin");
+        List<CyberwareGrade> source = info.Bioware ? _biowareGrades : _cyberwareGrades;
+        bool adapsin = !info.Bioware && HasWare(character, "Adapsin");
         bool burnout = false;
         foreach (CharacterNode quality in character.Qualities)
         {
@@ -5746,7 +5758,7 @@ public partial class CharacterWindow : Window
                 burnout = true;
         }
         List<CyberwareGrade> grades = new List<CyberwareGrade>();
-        foreach (CyberwareGrade grade in _cyberwareGrades)
+        foreach (CyberwareGrade grade in source)
         {
             if (info.ForceGrade == "None")
             {
@@ -5756,22 +5768,27 @@ public partial class CharacterWindow : Window
             }
             if (grade.Name == "None")
                 continue;
-            if (info.ForceGrade.Length > 0 && grade.Name != info.ForceGrade && grade.Name != info.ForceGrade + " (Adapsin)")
+            if (info.ForceGrade.Length > 0 && grade.Name != info.ForceGrade && (info.Bioware || grade.Name != info.ForceGrade + " (Adapsin)"))
                 continue;
             if (info.BannedGrades.Contains(grade.Name))
                 continue;
             bool isAdapsin = grade.Name.IndexOf("(Adapsin)", StringComparison.Ordinal) >= 0;
             bool isBurnout = grade.Name.IndexOf("Burnout's Way", StringComparison.Ordinal) >= 0;
-            if (adapsin)
+            if (info.Bioware)
             {
-                if (!isAdapsin && GradeReplaced(grade.Name, "(Adapsin)"))
+                if (isAdapsin)
+                    continue;
+            }
+            else if (adapsin)
+            {
+                if (!isAdapsin && GradeReplaced(grade.Name, "(Adapsin)", source))
                     continue;
             }
             else if (isAdapsin)
                 continue;
             if (burnout)
             {
-                if (!isBurnout && GradeReplaced(grade.Name, "Burnout's Way"))
+                if (!isBurnout && GradeReplaced(grade.Name, "Burnout's Way", source))
                     continue;
             }
             else if (isBurnout)
@@ -5783,9 +5800,9 @@ public partial class CharacterWindow : Window
         return grades;
     }
 
-    private static bool GradeReplaced(string name, string marker)
+    private static bool GradeReplaced(string name, string marker, List<CyberwareGrade> grades)
     {
-        foreach (CyberwareGrade other in _cyberwareGrades)
+        foreach (CyberwareGrade other in grades)
         {
             if (other.Name.IndexOf(marker, StringComparison.Ordinal) >= 0 && other.Name.IndexOf(name, StringComparison.Ordinal) >= 0)
                 return true;
@@ -5975,22 +5992,30 @@ public partial class CharacterWindow : Window
             return;
         _cyberware = new List<CyberwareInfo>();
         _cyberwareGrades = new List<CyberwareGrade>();
+        _biowareGrades = new List<CyberwareGrade>();
         _cyberwareCategories = new List<string>();
-        string path = DataFilePath("cyberware.xml");
+        _biowareCategories = new List<string>();
+        LoadWareFile("cyberware.xml", "cyberwares", "cyberware", false, _cyberwareGrades, _cyberwareCategories);
+        LoadWareFile("bioware.xml", "biowares", "bioware", true, _biowareGrades, _biowareCategories);
+    }
+
+    private static void LoadWareFile(string file, string containerName, string itemName, bool bioware, List<CyberwareGrade> grades, List<string> categories)
+    {
+        string path = DataFilePath(file);
         if (path.Length == 0)
             return;
         XElement root = XDocument.Load(path).Root;
         if (root == null)
             return;
-        XElement grades = root.Element("grades");
-        if (grades != null)
+        XElement gradeRoot = root.Element("grades");
+        if (gradeRoot != null)
         {
-            foreach (XElement grade in grades.Elements("grade"))
+            foreach (XElement grade in gradeRoot.Elements("grade"))
             {
                 string name = grade.Element("name")?.Value ?? string.Empty;
                 if (name.Length == 0)
                     continue;
-                _cyberwareGrades.Add(new CyberwareGrade
+                grades.Add(new CyberwareGrade
                 {
                     Name = name,
                     Ess = DecimalOf(grade.Element("ess")?.Value),
@@ -5998,20 +6023,20 @@ public partial class CharacterWindow : Window
                 });
             }
         }
-        XElement categories = root.Element("categories");
-        if (categories != null)
+        XElement categoryRoot = root.Element("categories");
+        if (categoryRoot != null)
         {
-            foreach (XElement category in categories.Elements("category"))
+            foreach (XElement category in categoryRoot.Elements("category"))
             {
                 if (category.Value.Length == 0 || category.Value == "Cybersuite")
                     continue;
-                _cyberwareCategories.Add(category.Value);
+                categories.Add(category.Value);
             }
         }
-        XElement wares = root.Element("cyberwares");
+        XElement wares = root.Element(containerName);
         if (wares == null)
             return;
-        foreach (XElement ware in wares.Elements("cyberware"))
+        foreach (XElement ware in wares.Elements(itemName))
         {
             if (ware.Element("requireparent") != null)
                 continue;
@@ -6042,7 +6067,8 @@ public partial class CharacterWindow : Window
                 DeviceRating = ware.Element("devicerating")?.Value ?? string.Empty,
                 AddToParentEss = ware.Element("addtoparentess") != null && ware.Element("addtoparentess").Value != "False",
                 AddToParentCapacity = ware.Element("addtoparentcapacity") != null && ware.Element("addtoparentcapacity").Value != "False",
-                Geneware = ware.Element("isgeneware") != null && ware.Element("isgeneware").Value != "False"
+                Geneware = ware.Element("isgeneware") != null && ware.Element("isgeneware").Value != "False",
+                Bioware = bioware
             };
             XElement bonus = ware.Element("bonus");
             if (bonus != null)
@@ -6074,8 +6100,8 @@ public partial class CharacterWindow : Window
                         info.BannedGrades.Add(bannedGrade.Value);
                 }
             }
-            if (!_cyberwareCategories.Contains(category))
-                _cyberwareCategories.Add(category);
+            if (!categories.Contains(category))
+                categories.Add(category);
             _cyberware.Add(info);
         }
     }

@@ -141,9 +141,12 @@
           <ListBox x:Name="AIProgramList"/>
         </DockPanel>
       </TabItem>
-      <TabItem Header="Cyberware">
+      <TabItem Header="Cyberware, Bioware">
         <DockPanel>
-          <Button x:Name="AddCyberware" DockPanel.Dock="Top" Content="Add Cyberware" HorizontalAlignment="Left" Margin="0,0,0,8"/>
+          <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+            <Button x:Name="AddCyberware" Content="Add Cyberware"/>
+            <Button x:Name="AddBioware" Content="Add Bioware"/>
+          </StackPanel>
           <ListBox x:Name="CyberwareList"/>
         </DockPanel>
       </TabItem>
