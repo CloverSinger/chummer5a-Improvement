@@ -11813,6 +11813,9 @@ public partial class CharacterWindow : Window
         public bool NeedsExtra;
         public bool Bioware;
         public bool RequiresParent;
+        public bool AllowsGear;
+        public string GearCategories = string.Empty;
+        public string GearNames = string.Empty;
         public List<string> BannedGrades = new List<string>();
     }
 
@@ -11957,10 +11960,18 @@ public partial class CharacterWindow : Window
         StackPanel body = new StackPanel { Margin = new Thickness(ware.Element != null && ware.Element.Parent != null && ware.Element.Parent.Name.LocalName == "children" ? 16 : 0, 2, 0, 0) };
         Grid head = new Grid { ColumnDefinitions = ColumnDefinitions.Parse(removable ? "*,Auto,72" : "*,Auto") };
         AddCell(head, new TextBlock { Text = CyberwareText(ware), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center }, 0);
-        Button plugin = new Button { Content = "Plugin", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+        StackPanel buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 0, 8, 0) };
         CharacterNode capturedWare = ware;
+        if (WareAllowsGear(ware))
+        {
+            Button gearButton = new Button { Content = "Gear", VerticalAlignment = VerticalAlignment.Center };
+            gearButton.Click += async (_, __) => await PickCyberwareGear(character, capturedWare, list, refresh);
+            buttons.Children.Add(gearButton);
+        }
+        Button plugin = new Button { Content = "Plugin", VerticalAlignment = VerticalAlignment.Center };
         plugin.Click += async (_, __) => await PickCyberwarePlugin(character, capturedWare, list, refresh);
-        AddCell(head, plugin, 1);
+        buttons.Children.Add(plugin);
+        AddCell(head, buttons, 1);
         if (removable)
         {
             Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
@@ -11982,18 +11993,195 @@ public partial class CharacterWindow : Window
         body.Children.Add(head);
         foreach (CharacterNode child in ware.Children("children", "cyberware"))
             body.Children.Add(CyberwareLine(character, child, list, refresh));
-        string gear = CyberwareGearText(ware);
-        if (gear.Length > 0)
-            body.Children.Add(new TextBlock { Text = gear, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(16, 2, 0, 0) });
+        foreach (CharacterNode gear in ware.Children("gears", "gear"))
+            body.Children.Add(WareGearLine(character, gear, list, refresh));
         return body;
     }
 
-    private static string CyberwareGearText(CharacterNode ware)
+    private static Control WareGearLine(CharacterFile character, CharacterNode gear, ListBox list, Action refresh)
     {
-        StringBuilder text = new StringBuilder();
-        foreach (CharacterNode gear in ware.Children("gears", "gear"))
-            AppendChild(text, gear.Field("name"));
-        return text.ToString();
+        bool included = gear.Field("included") == "True";
+        string nested = GearChildren(gear, "    ");
+        StackPanel body = new StackPanel { Margin = new Thickness(16, 2, 0, 0) };
+        if (included)
+        {
+            body.Children.Add(new TextBlock { Text = GearText(gear), TextWrapping = TextWrapping.Wrap });
+            if (nested.Length > 0)
+                body.Children.Add(new TextBlock { Text = nested, TextWrapping = TextWrapping.Wrap });
+            return body;
+        }
+        Grid row = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,72") };
+        StackPanel text = new StackPanel();
+        text.Children.Add(new TextBlock { Text = GearText(gear), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+        if (nested.Length > 0)
+            text.Children.Add(new TextBlock { Text = nested, TextWrapping = TextWrapping.Wrap });
+        AddCell(row, text, 0);
+        Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
+        CharacterNode captured = gear;
+        remove.Click += (_, __) =>
+        {
+            decimal nuyen = CreationGear(captured);
+            if (captured.Element.Parent != null)
+                captured.Element.Remove();
+            SpendNuyen(character, nuyen, null);
+            if (refresh != null)
+                refresh();
+            BindCyberwares(list, character);
+        };
+        AddCell(row, remove, 1);
+        body.Children.Add(row);
+        return body;
+    }
+
+    private static bool WareAllowsGear(CharacterNode ware)
+    {
+        LoadCyberware();
+        CyberwareInfo info = WareCatalog(ware);
+        return info != null && info.AllowsGear;
+    }
+
+    private static CyberwareInfo WareCatalog(CharacterNode ware)
+    {
+        string id = ware.Field("sourceid");
+        if (id.Length == 0 || _cyberware == null)
+            return null;
+        bool bioware = ware.Field("improvementsource") == "Bioware";
+        foreach (CyberwareInfo info in _cyberware)
+        {
+            if (info.Id == id && info.Bioware == bioware)
+                return info;
+        }
+        return null;
+    }
+
+    private async Task PickCyberwareGear(CharacterFile character, CharacterNode ware, ListBox list, Action refresh)
+    {
+        LoadGear();
+        LoadCyberware();
+        CyberwareInfo parent = WareCatalog(ware);
+        if (parent == null || !parent.AllowsGear)
+            return;
+        string capacity = ware.Field("capacity");
+        bool bracketsOnly = capacity.IndexOf('[') < 0 || capacity.IndexOf("/[", StringComparison.Ordinal) >= 0;
+        decimal remaining = WareCapacityRoom(ware) - WareCapacityUsed(ware);
+        List<string> categories = new List<string>();
+        foreach (GearInfo info in _gear)
+        {
+            if (!WareGearListed(parent, info) || !WareGearShape(bracketsOnly, info))
+                continue;
+            int sample = Count(info.MinRating);
+            if (sample <= 0 && Count(info.MaxRating) > 0)
+                sample = 1;
+            if (WareGearQuantityCap(info, sample, remaining) < 1)
+                continue;
+            if (info.Category.Length > 0 && !categories.Contains(info.Category))
+                categories.Add(info.Category);
+        }
+        if (categories.Count == 0)
+        {
+            await VehicleNotice("No gear fits this piece.", "Gear");
+            return;
+        }
+        List<CatalogItem> categoryChoices = new List<CatalogItem>();
+        foreach (string category in categories)
+            categoryChoices.Add(new CatalogItem { Name = category });
+        CatalogItem categoryChoice = await AskCatalog("Category", categoryChoices);
+        if (categoryChoice == null)
+            return;
+        List<CatalogItem> choices = new List<CatalogItem>();
+        foreach (GearInfo info in _gear)
+        {
+            if (info.Category != categoryChoice.Name || !WareGearListed(parent, info) || !WareGearShape(bracketsOnly, info))
+                continue;
+            int sample = Count(info.MinRating);
+            if (sample <= 0 && Count(info.MaxRating) > 0)
+                sample = 1;
+            if (WareGearQuantityCap(info, sample, remaining) < 1)
+                continue;
+            choices.Add(new CatalogItem { Id = info.Id, Name = info.Name, Source = info.Source, Page = info.Page });
+        }
+        choices.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.CurrentCultureIgnoreCase));
+        CatalogItem chosen = await AskCatalog("Gear", choices);
+        if (chosen == null)
+            return;
+        GearInfo selected = null;
+        foreach (GearInfo info in _gear)
+        {
+            if (info.Id == chosen.Id)
+            {
+                selected = info;
+                break;
+            }
+        }
+        if (selected == null)
+            return;
+        GearChoice choice = await FinishGearChoice(selected, rating => WareGearQuantityCap(selected, rating, remaining));
+        if (choice == null)
+            return;
+        CharacterNode existing = MatchingAmmo(ware, "gears", "gear", selected, choice.Extra, choice.Rating, choice.Cost);
+        if (existing != null)
+        {
+            decimal before = GearNuyen(existing);
+            decimal qty = DecimalOf(existing.Field("qty"));
+            if (qty == 0)
+                qty = 1;
+            existing.SetField("qty", PointText(qty + choice.Quantity));
+            SpendNuyen(character, before - GearNuyen(existing), null);
+            if (refresh != null)
+                refresh();
+            BindCyberwares(list, character);
+            return;
+        }
+        decimal costFor = selected.CostFor <= 0 ? 1 : selected.CostFor;
+        CharacterNode added = character.AddGearChild(ware, selected.Id, selected.Name, selected.Category, choice.Rating, selected.MinRating, selected.MaxRating, choice.Quantity, costFor, choice.Cost, selected.Capacity, selected.ArmorCapacity, selected.Avail, selected.Weight, choice.Extra, selected.Source, selected.Page, selected.AmmoFor, "gears");
+        if (added == null)
+            return;
+        SpendNuyen(character, -CreationGear(added), null);
+        if (refresh != null)
+            refresh();
+        BindCyberwares(list, character);
+    }
+
+    private static bool WareGearListed(CyberwareInfo parent, GearInfo gear)
+    {
+        bool categories = parent.GearCategories.Length > 0;
+        bool names = parent.GearNames.Length > 0;
+        if (!categories && !names)
+            return false;
+        if (categories && !ListHas(parent.GearCategories, gear.Category))
+            return false;
+        if (names && !ListHas(parent.GearNames, gear.Name))
+            return false;
+        return true;
+    }
+
+    private static bool ListHas(string list, string value)
+    {
+        if (list == null || value == null || value.Length == 0)
+            return false;
+        foreach (string part in list.Split(','))
+        {
+            if (part == value)
+                return true;
+        }
+        return false;
+    }
+
+    private static bool WareGearShape(bool bracketsOnly, GearInfo gear)
+    {
+        if (!bracketsOnly || gear.Category == "Custom")
+            return true;
+        return gear.Capacity.IndexOf('[') >= 0;
+    }
+
+    private static decimal WareGearQuantityCap(GearInfo gear, int rating, decimal remaining)
+    {
+        decimal each = WareCapacityCost(gear.Capacity, rating);
+        if (each <= 0)
+            return 10000;
+        if (remaining < each)
+            return 0;
+        return decimal.Floor(remaining / each);
     }
 
     private async Task PickCyberwarePlugin(CharacterFile character, CharacterNode parent, ListBox list, Action refresh)
@@ -12148,6 +12336,22 @@ public partial class CharacterWindow : Window
         decimal used = 0;
         foreach (CharacterNode child in ware.Children("children", "cyberware"))
             used += WareCapacityCost(child.Field("capacity"), Count(child.Field("rating")));
+        foreach (CharacterNode gear in ware.Children("gears", "gear"))
+        {
+            if (gear.Field("included") == "True")
+                continue;
+            decimal qty = DecimalOf(gear.Field("qty"));
+            if (qty == 0)
+                qty = 1;
+            string capacity = gear.Field("capacity");
+            if (capacity.Length == 0)
+            {
+                GearInfo info = GearCatalog(gear);
+                if (info != null)
+                    capacity = info.Capacity;
+            }
+            used += WareCapacityCost(capacity, Count(gear.Field("rating"))) * qty;
+        }
         return used;
     }
 
@@ -12284,6 +12488,8 @@ public partial class CharacterWindow : Window
                 continue;
             cost += CyberwareNuyen(child);
         }
+        foreach (CharacterNode gear in ware.Children("gears", "gear"))
+            cost += CreationGear(gear);
         return cost;
     }
 
@@ -12658,6 +12864,13 @@ public partial class CharacterWindow : Window
                 Bioware = bioware,
                 RequiresParent = ware.Element("requireparent") != null
             };
+            XElement allowGear = ware.Element("allowgear");
+            if (allowGear != null)
+            {
+                info.AllowsGear = true;
+                info.GearCategories = JoinElements(allowGear, "gearcategory");
+                info.GearNames = JoinElements(allowGear, "gearname");
+            }
             XElement bonus = ware.Element("bonus");
             if (bonus != null)
             {

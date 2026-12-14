@@ -332,13 +332,15 @@ public sealed class CharacterFile
         return new CharacterNode(gear);
     }
 
-    public CharacterNode AddGearChild(CharacterNode parent, string id, string name, string category, int rating, string minRating, string maxRating, decimal qty, decimal costFor, string cost, string capacity, string armorCapacity, string avail, string weight, string extra, string source, string page, string ammoFor)
+    public CharacterNode AddGearChild(CharacterNode parent, string id, string name, string category, int rating, string minRating, string maxRating, decimal qty, decimal costFor, string cost, string capacity, string armorCapacity, string avail, string weight, string extra, string source, string page, string ammoFor, string containerName = "children")
     {
         if (parent == null || parent.Element == null)
             return null;
-        XElement container = parent.Element.Element("children");
+        if (containerName == null || containerName.Length == 0)
+            containerName = "children";
+        XElement container = parent.Element.Element(containerName);
         if (container == null)
-            parent.Element.Add(container = new XElement("children"));
+            parent.Element.Add(container = new XElement(containerName));
         XElement gear = new XElement("gear",
             new XElement("sourceid", id ?? string.Empty),
             new XElement("guid", Guid.NewGuid().ToString("D")),
