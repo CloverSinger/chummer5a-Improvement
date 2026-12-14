@@ -202,16 +202,40 @@
       <TabItem Header="Character Info">
         <ScrollViewer>
           <StackPanel Spacing="8" Margin="0,8,0,0">
+            <Grid ColumnDefinitions="Auto,*,Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
+              <TextBlock Grid.Row="0" Grid.Column="0" Text="Name" VerticalAlignment="Center" Margin="0,0,8,0"/>
+              <TextBox x:Name="InfoName" Grid.Row="0" Grid.Column="1" Margin="0,0,16,4"/>
+              <TextBlock Grid.Row="0" Grid.Column="2" Text="Alias" VerticalAlignment="Center" Margin="0,0,8,0"/>
+              <TextBox x:Name="InfoAlias" Grid.Row="0" Grid.Column="3" Margin="0,0,0,4"/>
+              <TextBlock Grid.Row="1" Grid.Column="0" Text="Gender" VerticalAlignment="Center" Margin="0,0,8,0"/>
+              <TextBox x:Name="InfoGender" Grid.Row="1" Grid.Column="1" Margin="0,0,16,4"/>
+              <TextBlock Grid.Row="1" Grid.Column="2" Text="Age" VerticalAlignment="Center" Margin="0,0,8,0"/>
+              <TextBox x:Name="InfoAge" Grid.Row="1" Grid.Column="3" Margin="0,0,0,4"/>
+              <TextBlock Grid.Row="2" Grid.Column="0" Text="Eyes" VerticalAlignment="Center" Margin="0,0,8,0"/>
+              <TextBox x:Name="InfoEyes" Grid.Row="2" Grid.Column="1" Margin="0,0,16,4"/>
+              <TextBlock Grid.Row="2" Grid.Column="2" Text="Hair" VerticalAlignment="Center" Margin="0,0,8,0"/>
+              <TextBox x:Name="InfoHair" Grid.Row="2" Grid.Column="3" Margin="0,0,0,4"/>
+              <TextBlock Grid.Row="3" Grid.Column="0" Text="Skin" VerticalAlignment="Center" Margin="0,0,8,0"/>
+              <TextBox x:Name="InfoSkin" Grid.Row="3" Grid.Column="1" Margin="0,0,16,4"/>
+              <TextBlock Grid.Row="3" Grid.Column="2" Text="Height" VerticalAlignment="Center" Margin="0,0,8,0"/>
+              <TextBox x:Name="InfoHeight" Grid.Row="3" Grid.Column="3" Margin="0,0,0,4"/>
+              <TextBlock Grid.Row="4" Grid.Column="0" Text="Weight" VerticalAlignment="Center" Margin="0,0,8,0"/>
+              <TextBox x:Name="InfoWeight" Grid.Row="4" Grid.Column="1" Margin="0,0,16,4"/>
+              <TextBlock Grid.Row="4" Grid.Column="2" Text="Player" VerticalAlignment="Center" Margin="0,0,8,0"/>
+              <TextBox x:Name="InfoPlayer" Grid.Row="4" Grid.Column="3" Margin="0,0,0,4"/>
+              <TextBlock Grid.Row="5" Grid.Column="0" Text="Primary Arm" VerticalAlignment="Center" Margin="0,0,8,0"/>
+              <ComboBox x:Name="InfoPrimaryArm" Grid.Row="5" Grid.Column="1" Margin="0,0,16,4" HorizontalAlignment="Stretch"/>
+            </Grid>
             <TextBlock Text="Concept" FontWeight="Bold"/>
-            <TextBlock x:Name="InfoConcept" TextWrapping="Wrap"/>
+            <TextBox x:Name="InfoConcept" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="72"/>
             <TextBlock Text="Description" FontWeight="Bold"/>
-            <TextBlock x:Name="InfoDescription" TextWrapping="Wrap"/>
+            <TextBox x:Name="InfoDescription" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="96"/>
             <TextBlock Text="Background" FontWeight="Bold"/>
-            <TextBlock x:Name="InfoBackground" TextWrapping="Wrap"/>
+            <TextBox x:Name="InfoBackground" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="96"/>
             <TextBlock Text="Notes" FontWeight="Bold"/>
-            <TextBlock x:Name="InfoNotes" TextWrapping="Wrap"/>
+            <TextBox x:Name="InfoNotes" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="96"/>
             <TextBlock Text="Game Notes" FontWeight="Bold"/>
-            <TextBlock x:Name="InfoGameNotes" TextWrapping="Wrap"/>
+            <TextBox x:Name="InfoGameNotes" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="96"/>
           </StackPanel>
         </ScrollViewer>
       </TabItem>

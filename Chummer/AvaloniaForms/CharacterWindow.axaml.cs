@@ -21,21 +21,24 @@ public partial class CharacterWindow : Window
     {
         AvaloniaXamlLoader.Load(this);
 
-        string title = character.Alias.Length > 0 ? character.Alias : character.Name;
-        Title = character.Created ? title + " — Career" : title + " — Create";
-
         TextBlock description = this.FindControl<TextBlock>("Description");
-        string identity = character.Name;
-        if (character.Alias.Length > 0)
-            identity += " (" + character.Alias + ")";
-        description.Text =
-            identity + "\n" +
-            character.Metatype +
-            (character.Metavariant.Length == 0 ? string.Empty : " (" + character.Metavariant + ")") +
-            "    " + character.Gender + "    " + character.Age + "\n" +
-            "Eyes " + character.Eyes + "    Hair " + character.Hair + "    Skin " + character.Skin + "\n" +
-            "Height " + character.Height + "    Weight " + character.Weight + "\n" +
-            "Player " + character.PlayerName;
+        void RefreshIdentity()
+        {
+            string title = character.Alias.Length > 0 ? character.Alias : character.Name;
+            Title = character.Created ? title + " — Career" : title + " — Create";
+            string identity = character.Name;
+            if (character.Alias.Length > 0)
+                identity += " (" + character.Alias + ")";
+            description.Text =
+                identity + "\n" +
+                character.Metatype +
+                (character.Metavariant.Length == 0 ? string.Empty : " (" + character.Metavariant + ")") +
+                "    " + character.Gender + "    " + character.Age + "\n" +
+                "Eyes " + character.Eyes + "    Hair " + character.Hair + "    Skin " + character.Skin + "\n" +
+                "Height " + character.Height + "    Weight " + character.Weight + "\n" +
+                "Player " + character.PlayerName;
+        }
+        RefreshIdentity();
 
         TextBlock footer = this.FindControl<TextBlock>("Footer");
         string FooterTail()
@@ -346,11 +349,7 @@ public partial class CharacterWindow : Window
         ShowPurchases(character, RefreshFooter, PurchaseKind.Vehicle);
         ShowContacts(character, SpendKarma);
 
-        this.FindControl<TextBlock>("InfoConcept").Text = character.Concept;
-        this.FindControl<TextBlock>("InfoDescription").Text = character.DescriptionText;
-        this.FindControl<TextBlock>("InfoBackground").Text = character.Background;
-        this.FindControl<TextBlock>("InfoNotes").Text = character.Notes;
-        this.FindControl<TextBlock>("InfoGameNotes").Text = character.GameNotes;
+        ShowCharacterInfo(character, RefreshIdentity, RefreshFooter);
 
         List<string> expenses = new List<string>();
         foreach (CharacterNode expense in character.Expenses)
@@ -372,6 +371,75 @@ public partial class CharacterWindow : Window
         }
         List(this, "SustainedList").ItemsSource = sustained;
         ShowMagicPages(character);
+    }
+
+    private void ShowCharacterInfo(CharacterFile character, Action refreshIdentity, Action refreshFooter)
+    {
+        void Bind(string control, string field, string current, bool identity)
+        {
+            TextBox box = this.FindControl<TextBox>(control);
+            string stored = current ?? string.Empty;
+            box.Text = stored;
+            box.TextChanged += (_, __) =>
+            {
+                string next = XmlText(box.Text);
+                if (next != (box.Text ?? string.Empty))
+                {
+                    box.Text = next;
+                    return;
+                }
+                if (next == stored)
+                    return;
+                stored = next;
+                character.SetField(field, next);
+                if (identity)
+                    refreshIdentity();
+            };
+        }
+        Bind("InfoName", "name", character.Name, true);
+        Bind("InfoAlias", "alias", character.Alias, true);
+        Bind("InfoGender", "gender", character.Gender, true);
+        Bind("InfoAge", "age", character.Age, true);
+        Bind("InfoEyes", "eyes", character.Eyes, true);
+        Bind("InfoHair", "hair", character.Hair, true);
+        Bind("InfoSkin", "skin", character.Skin, true);
+        Bind("InfoHeight", "height", character.Height, true);
+        Bind("InfoWeight", "weight", character.Weight, true);
+        Bind("InfoPlayer", "playername", character.PlayerName, true);
+        Bind("InfoConcept", "concept", character.Concept, false);
+        Bind("InfoDescription", "description", character.DescriptionText, false);
+        Bind("InfoBackground", "background", character.Background, false);
+        Bind("InfoNotes", "notes", character.Notes, false);
+        Bind("InfoGameNotes", "gamenotes", character.GameNotes, false);
+
+        ComboBox arm = this.FindControl<ComboBox>("InfoPrimaryArm");
+        List<string> arms = new List<string> { "Left", "Right" };
+        string currentArm = character.PrimaryArm;
+        if (currentArm.Length > 0 && currentArm != "Left" && currentArm != "Right")
+            arms.Add(currentArm);
+        arm.ItemsSource = arms;
+        arm.SelectedItem = currentArm.Length == 0 ? null : currentArm;
+        arm.SelectionChanged += (_, __) =>
+        {
+            string next = arm.SelectedItem as string ?? string.Empty;
+            if (next == character.PrimaryArm)
+                return;
+            character.SetField("primaryarm", next);
+            refreshFooter();
+        };
+    }
+
+    private static string XmlText(string value)
+    {
+        if (string.IsNullOrEmpty(value))
+            return string.Empty;
+        StringBuilder clean = new StringBuilder(value.Length);
+        foreach (char c in value)
+        {
+            if (c == '\t' || c == '\n' || c == '\r' || c >= ' ')
+                clean.Append(c);
+        }
+        return clean.ToString();
     }
 
     private static bool HasAny(IEnumerable<CharacterNode> nodes)
