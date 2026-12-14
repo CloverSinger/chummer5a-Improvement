@@ -4151,9 +4151,9 @@ public partial class CharacterWindow : Window
         }
         foreach (CharacterNode vehicle in character.Vehicles)
         {
-            if (vehicle.Field("included") == "True")
-                continue;
-            total -= PurchasePrice(PurchaseKind.Vehicle, vehicle);
+            if (vehicle.Field("included") != "True")
+                total -= PurchasePrice(PurchaseKind.Vehicle, vehicle);
+            total -= VehicleModRefund(vehicle);
         }
         foreach (CharacterNode drug in character.Drugs)
             total -= PurchasePrice(PurchaseKind.Drug, drug);
@@ -7591,6 +7591,37 @@ public partial class CharacterWindow : Window
         public string UseSkill = string.Empty;
         public string ForceModCategory = string.Empty;
         public string AddModCategory = string.Empty;
+        public string ModSlots = string.Empty;
+        public string PowertrainModSlots = string.Empty;
+        public string ProtectionModSlots = string.Empty;
+        public string WeaponModSlots = string.Empty;
+        public string BodyModSlots = string.Empty;
+        public string ElectromagneticModSlots = string.Empty;
+        public string CosmeticModSlots = string.Empty;
+    }
+
+    private sealed class VehicleModInfo
+    {
+        public string Id = string.Empty;
+        public string Name = string.Empty;
+        public string Category = string.Empty;
+        public string Slots = string.Empty;
+        public string Capacity = string.Empty;
+        public string Cost = string.Empty;
+        public string Avail = string.Empty;
+        public string Source = string.Empty;
+        public string Page = string.Empty;
+        public string RatingText = string.Empty;
+        public string MinRating = string.Empty;
+        public string Limit = string.Empty;
+        public string ConditionMonitor = string.Empty;
+        public string Subsystems = string.Empty;
+        public string WeaponMountCategories = string.Empty;
+        public string AmmoBonus = string.Empty;
+        public string AmmoReplace = string.Empty;
+        public bool Downgrade;
+        public XElement Required;
+        public XElement Forbidden;
     }
 
     private sealed class ArmorModInfo
@@ -8025,6 +8056,7 @@ public partial class CharacterWindow : Window
     private static List<DrugGradeInfo> _drugGrades;
     private static List<WeaponAccessoryInfo> _accessories;
     private static List<ArmorModInfo> _armorMods;
+    private static List<VehicleModInfo> _vehicleMods;
 
     private void ShowPurchases(CharacterFile character, Action refresh, PurchaseKind kind)
     {
@@ -8042,9 +8074,10 @@ public partial class CharacterWindow : Window
             bool drug = kind == PurchaseKind.Drug;
             bool weapon = kind == PurchaseKind.Weapon;
             bool armor = kind == PurchaseKind.Armor;
+            bool vehicle = kind == PurchaseKind.Vehicle;
             CharacterNode captured = item.Item;
             bool accessoryButton = weapon && WeaponAllowsAccessories(captured);
-            Grid grid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse(drug ? "*,160,72" : accessoryButton || armor ? "*,Auto,72" : "*,72") };
+            Grid grid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse(drug ? "*,160,72" : accessoryButton || armor || vehicle ? "*,Auto,72" : "*,72") };
             StackPanel text = new StackPanel();
             text.Children.Add(new TextBlock { Text = PurchaseText(character, kind, item.Item), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
             if (weapon)
@@ -8062,6 +8095,14 @@ public partial class CharacterWindow : Window
                 string gear = ArmorGearText(captured);
                 if (gear.Length > 0)
                     text.Children.Add(new TextBlock { Text = gear, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+            }
+            else if (vehicle)
+            {
+                foreach (CharacterNode mod in captured.Children("mods", "mod"))
+                    text.Children.Add(VehicleModLine(character, captured, mod, list, refresh));
+                string extra = VehicleExtraText(captured);
+                if (extra.Length > 0)
+                    text.Children.Add(new TextBlock { Text = extra, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
             }
             else
             {
@@ -8119,6 +8160,13 @@ public partial class CharacterWindow : Window
                 AddCell(grid, addMod, 1);
                 removeColumn = 2;
             }
+            else if (vehicle)
+            {
+                Button addVehicleMod = new Button { Content = "Mod", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+                addVehicleMod.Click += async (_, __) => await PickVehicleMod(character, captured, list, refresh);
+                AddCell(grid, addVehicleMod, 1);
+                removeColumn = 2;
+            }
             Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
             remove.Click += (_, __) =>
             {
@@ -8127,6 +8175,8 @@ public partial class CharacterWindow : Window
                     nuyen += WeaponAccessoryRefund(captured);
                 if (kind == PurchaseKind.Armor)
                     nuyen += ArmorModRefund(captured);
+                if (kind == PurchaseKind.Vehicle)
+                    nuyen += VehicleModRefund(captured);
                 if (captured.Element.Parent != null)
                     captured.Element.Remove();
                 SpendNuyen(character, nuyen, refresh);
@@ -8177,7 +8227,26 @@ public partial class CharacterWindow : Window
             else if (kind == PurchaseKind.Lifestyle)
                 added = character.AddLifestyle(selected.Id, selected.Name, choice.Cost, (int)choice.Quantity, selected.Dice, selected.Lp, selected.Multiplier, selected.Source, selected.Page);
             else
+            {
                 added = character.AddVehicle(selected.Id, selected.Name, selected.Category, selected.Handling, selected.Accel, selected.Speed, selected.Pilot, selected.Body, selected.Armor, selected.Sensor, selected.Seats, selected.Avail, choice.Cost, selected.Source, selected.Page);
+                if (added != null)
+                {
+                    if (selected.ModSlots.Length > 0)
+                        added.SetField("modslots", selected.ModSlots);
+                    if (selected.PowertrainModSlots.Length > 0)
+                        added.SetField("powertrainmodslots", selected.PowertrainModSlots);
+                    if (selected.ProtectionModSlots.Length > 0)
+                        added.SetField("protectionmodslots", selected.ProtectionModSlots);
+                    if (selected.WeaponModSlots.Length > 0)
+                        added.SetField("weaponmodslots", selected.WeaponModSlots);
+                    if (selected.BodyModSlots.Length > 0)
+                        added.SetField("bodymodslots", selected.BodyModSlots);
+                    if (selected.ElectromagneticModSlots.Length > 0)
+                        added.SetField("electromagneticmodslots", selected.ElectromagneticModSlots);
+                    if (selected.CosmeticModSlots.Length > 0)
+                        added.SetField("cosmeticmodslots", selected.CosmeticModSlots);
+                }
+            }
             if (added == null)
                 return;
             SpendNuyen(character, -PurchasePrice(kind, added), refresh);
@@ -8562,6 +8631,7 @@ public partial class CharacterWindow : Window
         _drugGrades = new List<DrugGradeInfo>();
         _accessories = new List<WeaponAccessoryInfo>();
         _armorMods = new List<ArmorModInfo>();
+        _vehicleMods = new List<VehicleModInfo>();
         LoadPurchaseFile("armor.xml", "armors", "armor", _armor, _armorCategories, true, false);
         LoadPurchaseFile("weapons.xml", "weapons", "weapon", _weapons, _weaponCategories, true, true);
         LoadPurchaseFile("drugs.xml", "drugs", "drug", _drugs, _drugCategories, false, false);
@@ -8581,6 +8651,8 @@ public partial class CharacterWindow : Window
             LoadWeaponAccessories(root);
         if (file == "armor.xml")
             LoadArmorMods(root);
+        if (file == "vehicles.xml")
+            LoadVehicleMods(root);
         if (file == "drugs.xml")
         {
             XElement grades = root.Element("grades");
@@ -8673,6 +8745,16 @@ public partial class CharacterWindow : Window
             {
                 item.ForceModCategory = node.Element("forcemodcategory")?.Value ?? string.Empty;
                 item.AddModCategory = node.Element("addmodcategory")?.Value ?? string.Empty;
+            }
+            if (file == "vehicles.xml")
+            {
+                item.ModSlots = node.Element("modslots")?.Value ?? string.Empty;
+                item.PowertrainModSlots = node.Element("powertrainmodslots")?.Value ?? string.Empty;
+                item.ProtectionModSlots = node.Element("protectionmodslots")?.Value ?? string.Empty;
+                item.WeaponModSlots = node.Element("weaponmodslots")?.Value ?? string.Empty;
+                item.BodyModSlots = node.Element("bodymodslots")?.Value ?? string.Empty;
+                item.ElectromagneticModSlots = node.Element("electromagneticmodslots")?.Value ?? string.Empty;
+                item.CosmeticModSlots = node.Element("cosmeticmodslots")?.Value ?? string.Empty;
             }
             XElement bonus = node.Element("bonus");
             if (bonus != null)
@@ -9299,6 +9381,565 @@ public partial class CharacterWindow : Window
             found = true;
         }
         return cost;
+    }
+
+    private static void LoadVehicleMods(XElement root)
+    {
+        if (_vehicleMods == null)
+            _vehicleMods = new List<VehicleModInfo>();
+        XElement mods = root.Element("mods");
+        if (mods == null)
+            return;
+        foreach (XElement node in mods.Elements("mod"))
+        {
+            if (node.Element("hide") != null)
+                continue;
+            string name = node.Element("name")?.Value ?? string.Empty;
+            if (name.Length == 0)
+                continue;
+            _vehicleMods.Add(new VehicleModInfo
+            {
+                Id = node.Element("id")?.Value ?? string.Empty,
+                Name = name,
+                Category = node.Element("category")?.Value ?? string.Empty,
+                Slots = node.Element("slots")?.Value ?? "0",
+                Capacity = node.Element("capacity")?.Value ?? string.Empty,
+                Cost = node.Element("cost")?.Value ?? "0",
+                Avail = node.Element("avail")?.Value ?? string.Empty,
+                Source = node.Element("source")?.Value ?? string.Empty,
+                Page = node.Element("page")?.Value ?? string.Empty,
+                RatingText = node.Element("rating")?.Value ?? string.Empty,
+                MinRating = node.Element("minrating")?.Value ?? string.Empty,
+                Limit = node.Element("limit")?.Value ?? string.Empty,
+                ConditionMonitor = node.Element("conditionmonitor")?.Value ?? string.Empty,
+                Subsystems = JoinElements(node.Element("subsystems"), "subsystem"),
+                WeaponMountCategories = node.Element("weaponmountcategories")?.Value ?? string.Empty,
+                AmmoBonus = node.Element("ammobonus")?.Value ?? string.Empty,
+                AmmoReplace = node.Element("ammoreplace")?.Value ?? string.Empty,
+                Downgrade = node.Element("downgrade") != null,
+                Required = node.Element("required"),
+                Forbidden = node.Element("forbidden")
+            });
+        }
+    }
+
+    private static string JoinElements(XElement parent, string childName)
+    {
+        if (parent == null)
+            return string.Empty;
+        StringBuilder text = new StringBuilder();
+        foreach (XElement child in parent.Elements(childName))
+        {
+            if (child.Value.Length == 0)
+                continue;
+            if (text.Length > 0)
+                text.Append(',');
+            text.Append(child.Value);
+        }
+        return text.ToString();
+    }
+
+    private static Control VehicleModLine(CharacterFile character, CharacterNode vehicle, CharacterNode mod, ListBox list, Action refresh)
+    {
+        bool included = mod.Field("included") == "True";
+        string label = VehicleModLabel(mod);
+        if (included)
+            return new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(16, 2, 0, 0) };
+        Grid row = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,72"), Margin = new Thickness(16, 2, 0, 0) };
+        AddCell(row, new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center }, 0);
+        Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
+        CharacterNode captured = mod;
+        remove.Click += (_, __) =>
+        {
+            decimal nuyen = VehicleModPrice(vehicle, captured);
+            if (captured.Element.Parent != null)
+                captured.Element.Remove();
+            SpendNuyen(character, nuyen, refresh);
+            BindPurchases(list, character, PurchaseKind.Vehicle);
+        };
+        AddCell(row, remove, 1);
+        return row;
+    }
+
+    private static string VehicleModLabel(CharacterNode mod)
+    {
+        string name = mod.Field("name");
+        int rating = (int)DecimalOf(mod.Field("rating"));
+        if (rating > 0)
+            name += " " + rating.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return name;
+    }
+
+    private static string VehicleExtraText(CharacterNode vehicle)
+    {
+        StringBuilder text = new StringBuilder();
+        foreach (CharacterNode gear in vehicle.Children("gears", "gear"))
+            AppendChild(text, GearText(gear));
+        foreach (CharacterNode weapon in vehicle.Children("weapons", "weapon"))
+            AppendChild(text, weapon.Field("name"));
+        return text.ToString();
+    }
+
+    private async Task PickVehicleMod(CharacterFile character, CharacterNode vehicle, ListBox list, Action refresh)
+    {
+        LoadPurchases();
+        List<CatalogItem> choices = new List<CatalogItem>();
+        foreach (VehicleModInfo info in _vehicleMods)
+        {
+            if (!VehicleModAllowed(vehicle, info))
+                continue;
+            if (VehicleModMaxFit(info, vehicle) < 0)
+                continue;
+            choices.Add(new CatalogItem { Id = info.Id, Name = info.Name });
+        }
+        choices.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.OrdinalIgnoreCase));
+        if (choices.Count == 0)
+        {
+            await VehicleNotice("No mods fit this vehicle.");
+            return;
+        }
+        CatalogItem picked = await AskCatalog("Vehicle Mod", choices);
+        if (picked == null)
+            return;
+        VehicleModInfo selected = null;
+        foreach (VehicleModInfo info in _vehicleMods)
+        {
+            if (info.Id == picked.Id)
+            {
+                selected = info;
+                break;
+            }
+        }
+        if (selected == null)
+            return;
+        int max = VehicleModMaxRating(selected, vehicle);
+        int rating = max <= 1 ? Math.Max(0, max) : 0;
+        if (VehicleModHours(selected))
+        {
+            int min = VehicleModMinRating(selected, vehicle);
+            int remaining = VehicleSlotsRemaining(vehicle, selected.Category);
+            if (VehicleModSlotCost(selected.Slots, min, vehicle) > remaining)
+                return;
+            decimal? pickedHours = await AskNumber("Rating", selected.Name, min, max, min, true);
+            if (!pickedHours.HasValue)
+                return;
+            rating = (int)pickedHours.Value;
+        }
+        else if (max > 1)
+        {
+            int first = -1;
+            int last = -1;
+            int remaining = VehicleSlotsRemaining(vehicle, selected.Category);
+            int min = VehicleModMinRating(selected, vehicle);
+            for (int candidate = min; candidate <= max; candidate++)
+            {
+                if (VehicleModSlotCost(selected.Slots, candidate, vehicle) > remaining)
+                    continue;
+                if (first < 0)
+                    first = candidate;
+                last = candidate;
+            }
+            if (first < 1)
+                return;
+            decimal? pickedRating = await AskNumber("Rating", selected.Name, first, last, first, true);
+            if (!pickedRating.HasValue)
+                return;
+            rating = (int)pickedRating.Value;
+            if (VehicleModSlotCost(selected.Slots, rating, vehicle) > remaining)
+                return;
+        }
+        string costText = selected.Cost;
+        if (costText.StartsWith("Variable(", StringComparison.Ordinal) && costText.EndsWith(")"))
+        {
+            string span = costText.Substring("Variable(".Length, costText.Length - "Variable(".Length - 1);
+            int hyphen = span.IndexOf('-');
+            decimal minimum = 0;
+            decimal maximum = 1000000;
+            if (hyphen >= 0)
+            {
+                minimum = DecimalOf(span.Substring(0, hyphen));
+                maximum = DecimalOf(span.Substring(hyphen + 1));
+            }
+            else
+                minimum = DecimalOf(span);
+            if (maximum > 1000000)
+                maximum = 1000000;
+            decimal? pickedCost = await AskNumber("Cost", selected.Name, minimum, maximum, minimum, false);
+            if (!pickedCost.HasValue)
+                return;
+            costText = PointText(pickedCost.Value);
+        }
+        CharacterNode added = character.AddVehicleMod(vehicle, selected.Id, selected.Name, selected.Category, selected.Slots, selected.Capacity, selected.RatingText, rating, selected.Avail, costText, selected.Source, selected.Page, selected.Downgrade, selected.Limit, selected.ConditionMonitor, selected.Subsystems, selected.WeaponMountCategories, selected.AmmoBonus, selected.AmmoReplace);
+        if (added == null)
+            return;
+        SpendNuyen(character, -VehicleModPrice(vehicle, added), refresh);
+        BindPurchases(list, character, PurchaseKind.Vehicle);
+    }
+
+    private async Task VehicleNotice(string message)
+    {
+        Window empty = new Window
+        {
+            Title = "Vehicle Mod",
+            Width = 360,
+            Height = 140,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            CanResize = false
+        };
+        Button close = new Button { Content = "OK", MinWidth = 72, HorizontalAlignment = HorizontalAlignment.Right };
+        close.Click += (_, __) => empty.Close();
+        StackPanel notice = new StackPanel { Margin = new Thickness(12), Spacing = 12 };
+        notice.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap });
+        notice.Children.Add(close);
+        empty.Content = notice;
+        await empty.ShowDialog(this);
+    }
+
+    private static int VehicleModMaxFit(VehicleModInfo info, CharacterNode vehicle)
+    {
+        int max = VehicleModMaxRating(info, vehicle);
+        int remaining = VehicleSlotsRemaining(vehicle, info.Category);
+        if (VehicleModHours(info))
+            return VehicleModSlotCost(info.Slots, VehicleModMinRating(info, vehicle), vehicle) <= remaining ? max : -1;
+        if (max <= 1)
+        {
+            int rating = max <= 0 ? 0 : max;
+            int min = VehicleModMinRating(info, vehicle);
+            if (max > 0 && min > max)
+                return -1;
+            return VehicleModSlotCost(info.Slots, rating, vehicle) <= remaining ? rating : -1;
+        }
+        int best = -1;
+        int start = VehicleModMinRating(info, vehicle);
+        for (int rating = start; rating <= max; rating++)
+        {
+            if (VehicleModSlotCost(info.Slots, rating, vehicle) <= remaining)
+                best = rating;
+        }
+        return best;
+    }
+
+    private static bool VehicleModHours(VehicleModInfo info)
+    {
+        return info.Id == "2a5c41d1-b398-4743-bc3c-6cfc93d399dc";
+    }
+
+    private static int VehicleModMaxRating(VehicleModInfo info, CharacterNode vehicle)
+    {
+        string text = info.RatingText == null ? string.Empty : info.RatingText.Trim();
+        if (text.Length == 0 || text == "0")
+            return 0;
+        if (text.Equals("qty", StringComparison.OrdinalIgnoreCase))
+            return 50;
+        if (text.Equals("body", StringComparison.OrdinalIgnoreCase))
+            return Math.Max(0, VehicleWhole(VehicleStat(vehicle, "body")));
+        if (text.Equals("seats", StringComparison.OrdinalIgnoreCase))
+            return Math.Max(0, VehicleWhole(VehicleStat(vehicle, "seats")));
+        int max;
+        if (int.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out max))
+            return max < 0 ? 0 : max;
+        return Math.Max(0, VehicleWhole(VehicleFormula(text, 0, vehicle)));
+    }
+
+    private static int VehicleModMinRating(VehicleModInfo info, CharacterNode vehicle)
+    {
+        if (info.MinRating == null || info.MinRating.Length == 0)
+            return 1;
+        int min = VehicleWhole(VehicleFormula(info.MinRating, 0, vehicle));
+        return min < 1 ? 1 : min;
+    }
+
+    private static int VehicleModSlotCost(string formula, int rating, CharacterNode vehicle)
+    {
+        return VehicleWhole(VehicleFormula(formula, rating, vehicle));
+    }
+
+    private static int VehicleWhole(decimal value)
+    {
+        return (int)decimal.Round(value, 0, MidpointRounding.AwayFromZero);
+    }
+
+    private static int VehicleSlotsRemaining(CharacterNode vehicle, string category)
+    {
+        if (vehicle.Field("category").IndexOf("Drone", StringComparison.OrdinalIgnoreCase) >= 0)
+            return DroneSlotsRemaining(vehicle);
+        return CategorySlotsRemaining(vehicle, category);
+    }
+
+    private static int DroneSlotsRemaining(CharacterNode vehicle)
+    {
+        int capacity = vehicle.Field("modslots").Length == 0 ? VehicleWhole(VehicleStat(vehicle, "body")) : VehicleWhole(DecimalOf(vehicle.Field("modslots")));
+        int downgrades = 0;
+        int used = 0;
+        foreach (CharacterNode mod in vehicle.Children("mods", "mod"))
+        {
+            if (mod.Field("included") == "True" || mod.Field("equipped") == "False")
+                continue;
+            int slots = VehicleModSlotCost(mod.Field("slots"), (int)DecimalOf(mod.Field("rating")), vehicle);
+            bool downgrade = mod.Element.Element("downgrade") != null;
+            if (slots < 0)
+            {
+                if (downgrade)
+                {
+                    downgrades++;
+                    if (downgrades == 1)
+                        capacity += -slots;
+                }
+                else
+                    capacity += -slots;
+            }
+            if (!downgrade)
+                used += slots;
+        }
+        foreach (CharacterNode mount in vehicle.Children("weaponmounts", "weaponmount"))
+        {
+            if (mount.Field("included") == "True" || mount.Field("equipped") == "False")
+                continue;
+            used += VehicleModSlotCost(mount.Field("slots"), 0, vehicle);
+        }
+        return capacity - used;
+    }
+
+    private static int CategorySlotsRemaining(CharacterNode vehicle, string category)
+    {
+        int total = VehicleWhole(VehicleStat(vehicle, "body")) + VehicleWhole(DecimalOf(vehicle.Field(CategorySlotField(category))));
+        int used = 0;
+        foreach (CharacterNode mod in vehicle.Children("mods", "mod"))
+        {
+            if (mod.Field("included") == "True" || mod.Field("equipped") == "False")
+                continue;
+            if (!string.Equals(mod.Field("category"), category ?? string.Empty, StringComparison.OrdinalIgnoreCase))
+                continue;
+            used += VehicleModSlotCost(mod.Field("slots"), (int)DecimalOf(mod.Field("rating")), vehicle);
+        }
+        if (string.Equals(category, "Weapons", StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (CharacterNode mount in vehicle.Children("weaponmounts", "weaponmount"))
+            {
+                if (mount.Field("included") == "True" || mount.Field("equipped") == "False")
+                    continue;
+                used += VehicleModSlotCost(mount.Field("slots"), 0, vehicle);
+            }
+        }
+        return total - used;
+    }
+
+    private static string CategorySlotField(string category)
+    {
+        if (string.Equals(category, "Powertrain", StringComparison.OrdinalIgnoreCase))
+            return "powertrainmodslots";
+        if (string.Equals(category, "Protection", StringComparison.OrdinalIgnoreCase))
+            return "protectionmodslots";
+        if (string.Equals(category, "Weapons", StringComparison.OrdinalIgnoreCase))
+            return "weaponmodslots";
+        if (string.Equals(category, "Body", StringComparison.OrdinalIgnoreCase))
+            return "bodymodslots";
+        if (string.Equals(category, "Electromagnetic", StringComparison.OrdinalIgnoreCase))
+            return "electromagneticmodslots";
+        if (string.Equals(category, "Cosmetic", StringComparison.OrdinalIgnoreCase))
+            return "cosmeticmodslots";
+        return string.Empty;
+    }
+
+    private static decimal VehicleModRefund(CharacterNode vehicle)
+    {
+        decimal total = 0;
+        foreach (CharacterNode mod in vehicle.Children("mods", "mod"))
+        {
+            if (mod.Field("included") == "True")
+                continue;
+            total += VehicleModPrice(vehicle, mod);
+        }
+        return total;
+    }
+
+    private static decimal VehicleModPrice(CharacterNode vehicle, CharacterNode mod)
+    {
+        if (mod.Field("included") == "True")
+            return 0;
+        decimal cost = VehicleFormula(mod.Field("cost"), (int)DecimalOf(mod.Field("rating")), vehicle);
+        if (mod.Field("discountedcost") == "True")
+            cost *= 0.9m;
+        return cost;
+    }
+
+    private static decimal VehicleFormula(string formula, int rating, CharacterNode vehicle)
+    {
+        if (string.IsNullOrWhiteSpace(formula))
+            return 0;
+        string text = formula;
+        text = ReplaceStat(text, "Vehicle Cost", VehicleStat(vehicle, "cost"));
+        text = ReplaceStat(text, "Acceleration", VehicleStat(vehicle, "accel"));
+        text = ReplaceStat(text, "Handling", VehicleStat(vehicle, "handling"));
+        text = ReplaceStat(text, "Sensor", VehicleStat(vehicle, "sensor"));
+        text = ReplaceStat(text, "Seats", VehicleStat(vehicle, "seats"));
+        text = ReplaceStat(text, "Pilot", VehicleStat(vehicle, "pilot"));
+        text = ReplaceStat(text, "Speed", VehicleStat(vehicle, "speed"));
+        text = ReplaceStat(text, "Armor", VehicleStat(vehicle, "armor"));
+        text = ReplaceStat(text, "Body", VehicleStat(vehicle, "body"));
+        text = ReplaceNumberCalls(text);
+        return CyberwareFormula(text.Trim(), rating);
+    }
+
+    private static string ReplaceStat(string text, string name, decimal value)
+    {
+        return text.Replace(name, value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    private static decimal VehicleStat(CharacterNode vehicle, string name)
+    {
+        string field = name == "cost" ? vehicle.Field("cost") : vehicle.Field(name);
+        int slash = field.IndexOf('/');
+        if (slash > 0)
+            field = field.Substring(0, slash);
+        return DecimalOf(field.Trim());
+    }
+
+    private static string ReplaceNumberCalls(string text)
+    {
+        while (true)
+        {
+            int at = text.IndexOf("number(", StringComparison.Ordinal);
+            if (at < 0)
+                return text;
+            int start = at + "number(".Length;
+            int end = text.IndexOf(')', start);
+            if (end < 0)
+                return text;
+            string result = NumberTrue(text.Substring(start, end - start)) ? "1" : "0";
+            text = text.Substring(0, at) + result + text.Substring(end + 1);
+        }
+    }
+
+    private static bool NumberTrue(string inner)
+    {
+        string[] ops = { ">=", "<=", ">", "<", "=" };
+        foreach (string op in ops)
+        {
+            int at = inner.IndexOf(op, StringComparison.Ordinal);
+            if (at < 0)
+                continue;
+            decimal left = CyberwareFormula(inner.Substring(0, at).Trim(), 0);
+            decimal right = CyberwareFormula(inner.Substring(at + op.Length).Trim(), 0);
+            if (op == ">=")
+                return left >= right;
+            if (op == "<=")
+                return left <= right;
+            if (op == ">")
+                return left > right;
+            if (op == "<")
+                return left < right;
+            return left == right;
+        }
+        return CyberwareFormula(inner, 0) != 0;
+    }
+
+    private static bool VehicleModAllowed(CharacterNode vehicle, VehicleModInfo info)
+    {
+        if (info.Forbidden != null && info.Forbidden.HasElements && VehicleRuleMet(vehicle, info.Forbidden))
+            return false;
+        if (info.Required == null)
+            return true;
+        foreach (XElement child in info.Required.Elements())
+        {
+            if (!VehicleRuleMet(vehicle, child))
+                return false;
+        }
+        return true;
+    }
+
+    private static bool VehicleRuleMet(CharacterNode vehicle, XElement node)
+    {
+        string name = node.Name.LocalName;
+        bool met;
+        if (name == "OR" || name == "or" || name == "oneof")
+        {
+            met = false;
+            bool any = false;
+            foreach (XElement child in node.Elements())
+            {
+                any = true;
+                if (VehicleRuleMet(vehicle, child))
+                {
+                    met = true;
+                    break;
+                }
+            }
+            if (!any)
+                met = true;
+        }
+        else if (name == "AND" || name == "and" || name == "allof" || name == "required" || name == "forbidden" || name == "vehicledetails")
+        {
+            met = true;
+            foreach (XElement child in node.Elements())
+            {
+                if (!VehicleRuleMet(vehicle, child))
+                {
+                    met = false;
+                    break;
+                }
+            }
+        }
+        else if (name == "vehiclemod")
+        {
+            met = false;
+            string expected = node.Value == null ? string.Empty : node.Value.Trim();
+            foreach (CharacterNode owned in vehicle.Children("mods", "mod"))
+            {
+                if (owned.Field("name") == expected)
+                {
+                    met = true;
+                    break;
+                }
+            }
+        }
+        else
+        {
+            string field = VehicleRuleField(vehicle, name);
+            if (field == null)
+                return false;
+            string operation = node.Attribute("operation")?.Value ?? "equals";
+            string expected = node.Value == null ? string.Empty : node.Value.Trim();
+            if (operation == "exists")
+                met = field.Length > 0;
+            else if (operation == "contains")
+                met = field.IndexOf(expected, StringComparison.OrdinalIgnoreCase) >= 0;
+            else if (operation == "doesnotcontain")
+                met = field.IndexOf(expected, StringComparison.OrdinalIgnoreCase) < 0;
+            else if (operation == "lessthanequals" || operation == "greaterthanequals" || operation == "lessthan" || operation == "greaterthan")
+            {
+                if (field.Length == 0)
+                    met = false;
+                else if (operation == "lessthanequals")
+                    met = DecimalOf(field) <= DecimalOf(expected);
+                else if (operation == "greaterthanequals")
+                    met = DecimalOf(field) >= DecimalOf(expected);
+                else if (operation == "lessthan")
+                    met = DecimalOf(field) < DecimalOf(expected);
+                else
+                    met = DecimalOf(field) > DecimalOf(expected);
+            }
+            else
+                met = string.Equals(field, expected, StringComparison.OrdinalIgnoreCase);
+        }
+        if (node.Attribute("NOT") != null)
+            met = !met;
+        return met;
+    }
+
+    private static string VehicleRuleField(CharacterNode vehicle, string name)
+    {
+        if (name == "category" || name == "name")
+            return vehicle.Field(name);
+        if (name == "body" || name == "seats" || name == "handling" || name == "accel" || name == "speed" || name == "pilot" || name == "armor" || name == "sensor" || name == "cost")
+        {
+            string field = vehicle.Field(name);
+            int slash = field.IndexOf('/');
+            if (slash > 0)
+                field = field.Substring(0, slash).Trim();
+            return field;
+        }
+        return null;
     }
 
     private static void LoadArmorMods(XElement root)

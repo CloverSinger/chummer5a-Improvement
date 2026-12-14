@@ -519,6 +519,47 @@ public sealed class CharacterFile
         return new CharacterNode(item);
     }
 
+    public CharacterNode AddVehicleMod(CharacterNode vehicle, string id, string name, string category, string slots, string capacity, string maxRating, int rating, string avail, string cost, string source, string page, bool downgrade, string limit, string conditionMonitor, string subsystems, string weaponMountCategories, string ammoBonus, string ammoReplace)
+    {
+        if (vehicle == null || vehicle.Element == null)
+            return null;
+        XElement mods = vehicle.Element.Element("mods");
+        if (mods == null)
+            vehicle.Element.Add(mods = new XElement("mods"));
+        XElement item = new XElement("mod",
+            new XElement("sourceid", id ?? string.Empty),
+            new XElement("guid", Guid.NewGuid().ToString("D")),
+            new XElement("name", name ?? string.Empty),
+            new XElement("category", category ?? string.Empty),
+            new XElement("limit", limit ?? string.Empty),
+            new XElement("slots", slots ?? string.Empty),
+            new XElement("capacity", capacity ?? string.Empty),
+            new XElement("rating", rating.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new XElement("maxrating", maxRating ?? string.Empty),
+            new XElement("conditionmonitor", conditionMonitor == null || conditionMonitor.Length == 0 ? "0" : conditionMonitor),
+            new XElement("avail", avail ?? string.Empty),
+            new XElement("cost", cost ?? string.Empty),
+            new XElement("markup", "0"),
+            new XElement("extra"),
+            new XElement("source", source ?? string.Empty),
+            new XElement("page", page ?? string.Empty),
+            new XElement("included", "False"),
+            new XElement("equipped", "True"),
+            new XElement("wirelesson", "False"),
+            new XElement("subsystems", subsystems ?? string.Empty),
+            new XElement("weaponmountcategories", weaponMountCategories ?? string.Empty),
+            new XElement("ammobonus", ammoBonus == null || ammoBonus.Length == 0 ? "0" : ammoBonus),
+            new XElement("ammoreplace", ammoReplace ?? string.Empty),
+            new XElement("weapons"),
+            new XElement("notes"),
+            new XElement("notesColor", "Black"),
+            new XElement("discountedcost", "False"));
+        if (downgrade)
+            item.Add(new XElement("downgrade"));
+        mods.Add(item);
+        return new CharacterNode(item);
+    }
+
     public CharacterNode AddContact(string name, string role, string location, string metatype, int connection, int loyalty, bool group)
     {
         if (_character == null)
