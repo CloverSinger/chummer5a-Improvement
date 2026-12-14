@@ -228,6 +228,31 @@ public sealed class CharacterFile
         return new CharacterNode(spell);
     }
 
+    public CharacterNode AddSpirit(string name, int force, int services, bool bound, bool sprite, bool ignoreBoundLimit)
+    {
+        if (_character == null)
+            return null;
+        XElement container = _character.Element("spirits");
+        if (container == null)
+            _character.Add(container = new XElement("spirits"));
+        XElement spirit = new XElement("spirit",
+            new XElement("guid", Guid.NewGuid().ToString("D")),
+            new XElement("name", name ?? string.Empty),
+            new XElement("crittername"),
+            new XElement("services", services.ToString()),
+            new XElement("force", force.ToString()),
+            new XElement("bound", bound ? "True" : "False"),
+            new XElement("fettered", "False"),
+            new XElement("type", sprite ? "Sprite" : "Spirit"),
+            new XElement("file"),
+            new XElement("relative"),
+            new XElement("notes"),
+            new XElement("notesColor", "Black"),
+            new XElement("ignoreboundspiritlimit", ignoreBoundLimit ? "True" : "False"));
+        container.Add(spirit);
+        return new CharacterNode(spirit);
+    }
+
     public CharacterNode AddQuality(string id, string name, string extra, int karma, string category, string source, string page, bool contribute)
     {
         if (_character == null)

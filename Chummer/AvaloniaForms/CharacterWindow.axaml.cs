@@ -324,7 +324,7 @@ public partial class CharacterWindow : Window
             mentors.Append(mentor.Field("name"));
         }
         this.FindControl<TextBlock>("MentorLine").Text = mentors.Length == 0 ? string.Empty : "Mentor Spirit  " + mentors;
-        List(this, "SpiritList").ItemsSource = Lines(character.Spirits, "type", "force", "services", "bound");
+        ShowSpirits(character, SpendKarma);
         List<string> foci = new List<string>();
         foreach (CharacterNode focus in character.Foci)
         {
@@ -2104,6 +2104,365 @@ public partial class CharacterWindow : Window
         dialog.Content = panel;
         await dialog.ShowDialog<object>(this);
     }
+
+    private sealed class SpiritRow
+    {
+        public bool Header;
+        public CharacterNode Spirit;
+    }
+
+    private static Dictionary<string, bool> _spiritBoundIgnore;
+
+    private void ShowSpirits(CharacterFile character, Action<int> spendKarma)
+    {
+        bool sprite = character.Technomancer == "True" && character.Magician != "True" && character.Adept != "True";
+        Button add = this.FindControl<Button>("AddSpirit");
+        add.Content = sprite ? "Add Sprite" : "Add Spirit";
+        ListBox list = this.FindControl<ListBox>("SpiritList");
+        list.ItemTemplate = new FuncDataTemplate<SpiritRow>((item, _) =>
+        {
+            if (item == null)
+                return new Panel();
+            if (item.Header)
+                return new TextBlock { Text = sprite ? "Sprite    Force    Services    Registered" : "Spirit    Force    Services    Bound", FontWeight = FontWeight.Bold, Margin = new Thickness(0, 0, 0, 4) };
+            CharacterNode spirit = item.Spirit;
+            bool rowSprite = spirit.Field("type") == "Sprite";
+            int max = SpiritMaxForce(character, rowSprite);
+            int forceValue = Count(spirit.Field("force"));
+            int servicesValue = Count(spirit.Field("services"));
+            Grid grid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,Auto,Auto,Auto,72") };
+            AddCell(grid, new TextBlock { Text = spirit.Field("name"), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap }, 0);
+            TextBlock forceText = new TextBlock { Text = forceValue.ToString(), FontWeight = FontWeight.Bold, VerticalAlignment = VerticalAlignment.Center, MinWidth = 24 };
+            NumericUpDown force = new NumericUpDown
+            {
+                Minimum = 1,
+                Maximum = Math.Max(max, forceValue),
+                Value = forceValue,
+                Increment = 1,
+                FormatString = "0",
+                MinWidth = 88,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            force.ValueChanged += (_, __) =>
+            {
+                if (!force.Value.HasValue)
+                    return;
+                int next = (int)force.Value.Value;
+                forceText.Text = next.ToString();
+                spirit.SetField("force", next.ToString());
+            };
+            AddCell(grid, SpiritRating("Force", forceText, force), 1);
+            TextBlock servicesText = new TextBlock { Text = servicesValue.ToString(), FontWeight = FontWeight.Bold, VerticalAlignment = VerticalAlignment.Center, MinWidth = 24 };
+            NumericUpDown services = new NumericUpDown
+            {
+                Minimum = 0,
+                Maximum = 99,
+                Value = servicesValue,
+                Increment = 1,
+                FormatString = "0",
+                MinWidth = 88,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            services.ValueChanged += (_, __) =>
+            {
+                if (!services.Value.HasValue)
+                    return;
+                int next = (int)services.Value.Value;
+                int current = Count(spirit.Field("services"));
+                if (next == current)
+                    return;
+                servicesText.Text = next.ToString();
+                if (!character.Created)
+                    spendKarma(next - current);
+                spirit.SetField("services", next.ToString());
+            };
+            AddCell(grid, SpiritRating("Services", servicesText, services), 2);
+            CheckBox bound = new CheckBox { IsChecked = spirit.Field("bound") == "True", VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+            bound.IsCheckedChanged += async (_, __) =>
+            {
+                bool on = bound.IsChecked == true;
+                if (on && spirit.Field("bound") != "True" && spirit.Field("fettered") != "True" && spirit.Field("ignoreboundspiritlimit") != "True" && BoundSpiritCount(character, rowSprite) >= SpiritBoundLimit(character, rowSprite))
+                {
+                    bound.IsChecked = false;
+                    await Tell(rowSprite
+                        ? "Registered sprites cannot exceed Logic."
+                        : "Bound spirits cannot exceed Charisma.");
+                    return;
+                }
+                spirit.SetField("bound", on ? "True" : "False");
+            };
+            StackPanel boundLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            boundLine.Children.Add(bound);
+            boundLine.Children.Add(new Border
+            {
+                BorderThickness = new Thickness(1),
+                BorderBrush = Brushes.Gray,
+                Padding = new Thickness(6, 2),
+                Child = new TextBlock { Text = "Bound", VerticalAlignment = VerticalAlignment.Center }
+            });
+            AddCell(grid, boundLine, 3);
+            Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
+            remove.Click += (_, __) =>
+            {
+                if (!character.Created)
+                    spendKarma(-Count(spirit.Field("services")));
+                if (spirit.Element.Parent != null)
+                    spirit.Element.Remove();
+                BindSpirits(list, character);
+            };
+            AddCell(grid, remove, 4);
+            return grid;
+        });
+        BindSpirits(list, character);
+        add.Click += async (_, __) =>
+        {
+            int max = SpiritMaxForce(character, sprite);
+            if (max <= 0)
+            {
+                await Tell(sprite ? "Sprites require Resonance." : "Spirits require Magic.");
+                return;
+            }
+            List<string> names = TraditionSpirits(character, sprite);
+            if (names.Count == 0)
+            {
+                await Tell(sprite ? "This stream has no sprites." : "This tradition has no spirits.");
+                return;
+            }
+            string name = await AskSpirit(names, max, sprite);
+            if (name == null)
+                return;
+            bool ignore = SpiritIgnoresBoundLimit(name, sprite);
+            bool bound = _pendingSpiritBound && !ignore;
+            if (bound && BoundSpiritCount(character, sprite) >= SpiritBoundLimit(character, sprite))
+            {
+                await Tell(sprite
+                    ? "Registered sprites cannot exceed Logic."
+                    : "Bound spirits cannot exceed Charisma.");
+                return;
+            }
+            character.AddSpirit(name, _pendingSpiritForce, _pendingSpiritServices, bound, sprite, ignore);
+            if (!character.Created)
+                spendKarma(_pendingSpiritServices);
+            BindSpirits(list, character);
+        };
+    }
+
+    private static Control SpiritRating(string label, TextBlock value, NumericUpDown spinner)
+    {
+        StackPanel line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(12, 0, 0, 0) };
+        line.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
+        line.Children.Add(value);
+        line.Children.Add(spinner);
+        return line;
+    }
+
+    private static void BindSpirits(ListBox list, CharacterFile character)
+    {
+        AvaloniaList<SpiritRow> items = new AvaloniaList<SpiritRow>();
+        bool any = false;
+        foreach (CharacterNode spirit in character.Spirits)
+        {
+            if (!any)
+            {
+                items.Add(new SpiritRow { Header = true });
+                any = true;
+            }
+            items.Add(new SpiritRow { Spirit = spirit });
+        }
+        list.ItemsSource = items;
+    }
+
+    private static int SpiritMaxForce(CharacterFile character, bool sprite)
+    {
+        int rating = AttributeTotal(character, sprite ? "RES" : "MAG");
+        if (rating <= 0)
+            return 0;
+        return character.Created ? rating * 2 : rating;
+    }
+
+    private static int SpiritBoundLimit(CharacterFile character, bool sprite)
+    {
+        return AttributeTotal(character, sprite ? "LOG" : "CHA");
+    }
+
+    private static int BoundSpiritCount(CharacterFile character, bool sprite)
+    {
+        int count = 0;
+        foreach (CharacterNode spirit in character.Spirits)
+        {
+            bool rowSprite = spirit.Field("type") == "Sprite";
+            if (rowSprite != sprite)
+                continue;
+            if (spirit.Field("bound") != "True" || spirit.Field("fettered") == "True" || spirit.Field("ignoreboundspiritlimit") == "True")
+                continue;
+            count++;
+        }
+        return count;
+    }
+
+    private static List<string> TraditionSpirits(CharacterFile character, bool sprite)
+    {
+        List<string> names = new List<string>();
+        CharacterNode tradition = character.Tradition;
+        if (tradition != null)
+        {
+            foreach (CharacterNode spirit in tradition.Children("spirits", "spirit"))
+            {
+                string name = spirit.Field("name");
+                if (name.Length == 0)
+                    name = spirit.Element.Value == null ? string.Empty : spirit.Element.Value.Trim();
+                if (name.Length > 0 && !names.Contains(name))
+                    names.Add(name);
+            }
+            if (names.Count == 0)
+            {
+                foreach (string field in new[] { "spiritcombat", "spiritdetection", "spirithealth", "spiritillusion", "spiritmanipulation" })
+                {
+                    string name = tradition.Field(field);
+                    if (name.Length > 0 && !names.Contains(name))
+                        names.Add(name);
+                }
+            }
+        }
+        if (names.Count == 0)
+            names.AddRange(TraditionSpiritsFromData(tradition == null ? string.Empty : tradition.Field("name"), sprite));
+        names.Sort(StringComparer.CurrentCultureIgnoreCase);
+        return names;
+    }
+
+    private static List<string> TraditionSpiritsFromData(string traditionName, bool sprite)
+    {
+        List<string> names = new List<string>();
+        string path = DataFilePath(sprite ? "streams.xml" : "traditions.xml");
+        if (path.Length == 0)
+            return names;
+        XElement traditions = XDocument.Load(path).Root?.Element("traditions");
+        if (traditions == null)
+            return names;
+        XElement match = null;
+        foreach (XElement tradition in traditions.Elements("tradition"))
+        {
+            if (traditionName.Length > 0 && tradition.Element("name")?.Value == traditionName)
+            {
+                match = tradition;
+                break;
+            }
+            if (match == null && sprite && tradition.Element("name")?.Value == "Default")
+                match = tradition;
+        }
+        if (match == null)
+            return names;
+        XElement spirits = match.Element("spirits");
+        if (spirits != null)
+        {
+            foreach (XElement spirit in spirits.Elements("spirit"))
+            {
+                string name = spirit.Value == null ? string.Empty : spirit.Value.Trim();
+                if (name.Length > 0 && !names.Contains(name))
+                    names.Add(name);
+            }
+        }
+        foreach (string field in new[] { "spiritcombat", "spiritdetection", "spirithealth", "spiritillusion", "spiritmanipulation" })
+        {
+            string name = match.Element(field)?.Value ?? string.Empty;
+            if (name.Length > 0 && !names.Contains(name))
+                names.Add(name);
+        }
+        return names;
+    }
+
+    private static bool SpiritIgnoresBoundLimit(string name, bool sprite)
+    {
+        if (_spiritBoundIgnore == null)
+            _spiritBoundIgnore = new Dictionary<string, bool>();
+        if (_spiritBoundIgnore.TryGetValue(name, out bool ignore))
+            return ignore;
+        ignore = false;
+        string path = DataFilePath(sprite ? "streams.xml" : "traditions.xml");
+        if (path.Length > 0)
+        {
+            XElement spirits = XDocument.Load(path).Root?.Element("spirits");
+            if (spirits != null)
+            {
+                foreach (XElement spirit in spirits.Elements("spirit"))
+                {
+                    if (spirit.Element("name")?.Value != name)
+                        continue;
+                    ignore = spirit.Element("ignoreboundspiritlimit")?.Value == "True";
+                    break;
+                }
+            }
+        }
+        _spiritBoundIgnore[name] = ignore;
+        return ignore;
+    }
+
+    private async Task<string> AskSpirit(List<string> names, int maxForce, bool sprite)
+    {
+        Window dialog = new Window
+        {
+            Title = sprite ? "Sprite" : "Spirit",
+            Width = 420,
+            Height = 480,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        ListBox choices = new ListBox { ItemsSource = names };
+        TextBlock forceText = new TextBlock { Text = maxForce.ToString(), FontWeight = FontWeight.Bold, VerticalAlignment = VerticalAlignment.Center, MinWidth = 24 };
+        TextBlock servicesText = new TextBlock { Text = maxForce.ToString(), FontWeight = FontWeight.Bold, VerticalAlignment = VerticalAlignment.Center, MinWidth = 24 };
+        NumericUpDown force = new NumericUpDown { Minimum = 1, Maximum = maxForce, Value = maxForce, Increment = 1, FormatString = "0", MinWidth = 88 };
+        NumericUpDown services = new NumericUpDown { Minimum = 0, Maximum = 99, Value = maxForce, Increment = 1, FormatString = "0", MinWidth = 88 };
+        force.ValueChanged += (_, __) =>
+        {
+            if (!force.Value.HasValue)
+                return;
+            forceText.Text = ((int)force.Value.Value).ToString();
+            if (services.Value.HasValue && services.Value > force.Value)
+                services.Value = force.Value;
+        };
+        services.ValueChanged += (_, __) =>
+        {
+            if (services.Value.HasValue)
+                servicesText.Text = ((int)services.Value.Value).ToString();
+        };
+        CheckBox bound = new CheckBox { Content = sprite ? "Registered" : "Bound", IsChecked = true };
+        StackPanel forceLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        forceLine.Children.Add(new TextBlock { Text = "Force", VerticalAlignment = VerticalAlignment.Center });
+        forceLine.Children.Add(forceText);
+        forceLine.Children.Add(force);
+        forceLine.Children.Add(new TextBlock { Text = "Services", VerticalAlignment = VerticalAlignment.Center });
+        forceLine.Children.Add(servicesText);
+        forceLine.Children.Add(services);
+        StackPanel bottom = new StackPanel { Spacing = 8, Margin = new Thickness(0, 8, 0, 0) };
+        bottom.Children.Add(forceLine);
+        bottom.Children.Add(bound);
+        Button add = new Button { Content = "Add", MinWidth = 72 };
+        Button cancel = new Button { Content = "Cancel", MinWidth = 72 };
+        add.Click += (_, __) => dialog.Close(true);
+        cancel.Click += (_, __) => dialog.Close(false);
+        StackPanel buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(add);
+        bottom.Children.Add(buttons);
+        DockPanel panel = new DockPanel { Margin = new Thickness(12) };
+        DockPanel.SetDock(bottom, Dock.Bottom);
+        panel.Children.Add(bottom);
+        panel.Children.Add(choices);
+        dialog.Content = panel;
+        object result = await dialog.ShowDialog<object>(this);
+        if (!(result is bool accepted) || !accepted || !(choices.SelectedItem is string name))
+            return null;
+        int chosenForce = force.Value.HasValue ? (int)force.Value.Value : maxForce;
+        int chosenServices = services.Value.HasValue ? (int)services.Value.Value : chosenForce;
+        bool chosenBound = bound.IsChecked == true;
+        _pendingSpiritForce = chosenForce;
+        _pendingSpiritServices = chosenServices;
+        _pendingSpiritBound = chosenBound;
+        return name;
+    }
+
+    private int _pendingSpiritForce;
+    private int _pendingSpiritServices;
+    private bool _pendingSpiritBound;
 
     private sealed class SpellInfo
     {

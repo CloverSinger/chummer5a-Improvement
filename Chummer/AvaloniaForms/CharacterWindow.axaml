@@ -84,7 +84,10 @@
               </DockPanel>
             </TabItem>
             <TabItem Header="Spirits">
-              <ListBox x:Name="SpiritList"/>
+              <DockPanel>
+                <Button x:Name="AddSpirit" DockPanel.Dock="Top" Content="Add Spirit" HorizontalAlignment="Left" Margin="0,0,0,8"/>
+                <ListBox x:Name="SpiritList"/>
+              </DockPanel>
             </TabItem>
             <TabItem Header="Foci">
               <ListBox x:Name="FocusList"/>
