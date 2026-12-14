@@ -7636,6 +7636,7 @@ public partial class CharacterWindow : Window
         public string Source = string.Empty;
         public string Page = string.Empty;
         public string WeaponCategories = string.Empty;
+        public string WeaponFilter = string.Empty;
         public bool OptionalDrone;
         public XElement RequiredVehicle;
         public XElement ForbiddenVehicle;
@@ -9541,6 +9542,7 @@ public partial class CharacterWindow : Window
                 Source = node.Element("source")?.Value ?? string.Empty,
                 Page = node.Element("page")?.Value ?? string.Empty,
                 WeaponCategories = node.Element("weaponcategories")?.Value ?? string.Empty,
+                WeaponFilter = node.Element("weaponfilter")?.Value ?? string.Empty,
                 OptionalDrone = node.Element("optionaldrone") != null,
                 RequiredVehicle = required?.Element("vehicledetails"),
                 ForbiddenVehicle = forbidden?.Element("vehicledetails"),
@@ -9550,27 +9552,49 @@ public partial class CharacterWindow : Window
         }
     }
 
-    private static Control WeaponMountLine(CharacterFile character, CharacterNode vehicle, CharacterNode mount, ListBox list, Action refresh)
+    private Control WeaponMountLine(CharacterFile character, CharacterNode vehicle, CharacterNode mount, ListBox list, Action refresh)
     {
         bool included = mount.Field("included") == "True";
-        StackPanel text = new StackPanel { Margin = new Thickness(16, 2, 0, 0) };
-        text.Children.Add(new TextBlock { Text = WeaponMountLabel(mount), TextWrapping = TextWrapping.Wrap });
-        foreach (CharacterNode weapon in mount.Children("weapons", "weapon"))
+        StackPanel body = new StackPanel { Margin = new Thickness(16, 2, 0, 0) };
+        Grid head = new Grid { ColumnDefinitions = ColumnDefinitions.Parse(included ? "*" : "*,72") };
+        AddCell(head, new TextBlock { Text = WeaponMountLabel(mount), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center }, 0);
+        if (!included)
         {
-            string name = weapon.Field("name");
-            if (name.Length > 0)
-                text.Children.Add(new TextBlock { Text = "    " + name, TextWrapping = TextWrapping.Wrap });
+            Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
+            CharacterNode capturedMount = mount;
+            remove.Click += (_, __) =>
+            {
+                decimal nuyen = WeaponMountPrice(vehicle, capturedMount) + MountWeaponRefund(capturedMount);
+                if (capturedMount.Element.Parent != null)
+                    capturedMount.Element.Remove();
+                SpendNuyen(character, nuyen, refresh);
+                BindPurchases(list, character, PurchaseKind.Vehicle);
+            };
+            AddCell(head, remove, 1);
         }
-        if (included)
-            return text;
-        Grid row = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,72"), Margin = new Thickness(16, 2, 0, 0) };
-        text.Margin = new Thickness(0);
-        AddCell(row, text, 0);
-        Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
+        body.Children.Add(head);
+        foreach (CharacterNode weapon in mount.Children("weapons", "weapon"))
+            body.Children.Add(MountWeaponLine(character, weapon, list, refresh));
+        Button addWeapon = new Button { Content = "Weapon", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0) };
         CharacterNode captured = mount;
+        addWeapon.Click += async (_, __) => await PickMountWeapon(character, captured, list, refresh);
+        body.Children.Add(addWeapon);
+        return body;
+    }
+
+    private static Control MountWeaponLine(CharacterFile character, CharacterNode weapon, ListBox list, Action refresh)
+    {
+        bool included = weapon.Field("included") == "True";
+        string name = weapon.Field("name");
+        if (included)
+            return new TextBlock { Text = "    " + name, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(16, 2, 0, 0) };
+        Grid row = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,72"), Margin = new Thickness(16, 2, 0, 0) };
+        AddCell(row, new TextBlock { Text = name, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center }, 0);
+        Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
+        CharacterNode captured = weapon;
         remove.Click += (_, __) =>
         {
-            decimal nuyen = WeaponMountPrice(vehicle, captured);
+            decimal nuyen = captured.Field("included") == "True" ? 0 : PurchasePrice(PurchaseKind.Weapon, captured);
             if (captured.Element.Parent != null)
                 captured.Element.Remove();
             SpendNuyen(character, nuyen, refresh);
@@ -9578,6 +9602,184 @@ public partial class CharacterWindow : Window
         };
         AddCell(row, remove, 1);
         return row;
+    }
+
+    private async Task PickMountWeapon(CharacterFile character, CharacterNode mount, ListBox list, Action refresh)
+    {
+        LoadPurchases();
+        WeaponMountPart catalog = MountCatalog(mount);
+        string categories = mount.Field("weaponmountcategories");
+        if (categories.Length == 0 && catalog != null)
+            categories = catalog.WeaponCategories;
+        string filter = mount.Field("weaponfilter");
+        if (filter.Length == 0 && catalog != null)
+            filter = catalog.WeaponFilter;
+        List<PurchaseItem> weapons = new List<PurchaseItem>();
+        List<string> shown = new List<string>();
+        foreach (PurchaseItem weapon in _weapons)
+        {
+            if (!MountCategoryAllows(categories, weapon.Category) || !MountWeaponFilter(weapon, filter))
+                continue;
+            weapons.Add(weapon);
+            if (weapon.Category.Length > 0 && !shown.Contains(weapon.Category))
+                shown.Add(weapon.Category);
+        }
+        if (weapons.Count == 0)
+        {
+            await VehicleNotice("No weapons fit this mount.", "Weapon");
+            return;
+        }
+        PurchaseChoice choice = await AskPurchase("Weapon", weapons, shown, true, false, "Quantity", false);
+        if (choice == null)
+            return;
+        PurchaseItem selected = choice.Item;
+        CharacterNode added = character.AddMountedWeapon(mount, selected.Id, selected.Name, selected.Category, selected.Type, selected.Damage, selected.Ap, selected.Mode, selected.Ammo, selected.Accuracy, selected.Reach, selected.Avail, choice.Cost, choice.Rating, selected.MaxRating, choice.Extra, selected.Source, selected.Page);
+        if (added == null)
+            return;
+        SpendNuyen(character, -PurchasePrice(PurchaseKind.Weapon, added), refresh);
+        BindPurchases(list, character, PurchaseKind.Vehicle);
+    }
+
+    private static WeaponMountPart MountCatalog(CharacterNode mount)
+    {
+        string id = mount.Field("sourceid");
+        if (id.Length == 0 || _weaponMounts == null)
+            return null;
+        foreach (WeaponMountPart part in _weaponMounts)
+        {
+            if (part.Id == id)
+                return part;
+        }
+        return null;
+    }
+
+    private static bool MountCategoryAllows(string list, string category)
+    {
+        if (list == null || list.Length == 0 || category == null || category.Length == 0)
+            return false;
+        foreach (string part in list.Split(','))
+        {
+            if (part.Trim() == category)
+                return true;
+        }
+        return false;
+    }
+
+    private static bool MountWeaponFilter(PurchaseItem weapon, string filter)
+    {
+        if (filter == null || filter.Trim().Length == 0)
+            return true;
+        int index = 0;
+        bool value = MountFilterOr(filter, weapon, ref index);
+        MountFilterSkip(filter, ref index);
+        return index >= filter.Length && value;
+    }
+
+    private static bool MountFilterOr(string text, PurchaseItem weapon, ref int index)
+    {
+        bool value = MountFilterAnd(text, weapon, ref index);
+        while (MountFilterWord(text, ref index, "or"))
+            value = value || MountFilterAnd(text, weapon, ref index);
+        return value;
+    }
+
+    private static bool MountFilterAnd(string text, PurchaseItem weapon, ref int index)
+    {
+        bool value = MountFilterPrimary(text, weapon, ref index);
+        while (MountFilterWord(text, ref index, "and"))
+            value = value && MountFilterPrimary(text, weapon, ref index);
+        return value;
+    }
+
+    private static bool MountFilterPrimary(string text, PurchaseItem weapon, ref int index)
+    {
+        MountFilterSkip(text, ref index);
+        if (index < text.Length && text[index] == '(')
+        {
+            index++;
+            bool value = MountFilterOr(text, weapon, ref index);
+            MountFilterSkip(text, ref index);
+            if (index < text.Length && text[index] == ')')
+                index++;
+            return value;
+        }
+        return MountFilterCompare(text, weapon, ref index);
+    }
+
+    private static bool MountFilterCompare(string text, PurchaseItem weapon, ref int index)
+    {
+        MountFilterSkip(text, ref index);
+        int start = index;
+        while (index < text.Length && char.IsLetter(text[index]))
+            index++;
+        string field = text.Substring(start, index - start);
+        MountFilterSkip(text, ref index);
+        bool notEqual = false;
+        if (index + 1 < text.Length && text[index] == '!' && text[index + 1] == '=')
+        {
+            notEqual = true;
+            index += 2;
+        }
+        else if (index < text.Length && text[index] == '=')
+            index++;
+        else
+        {
+            index = text.Length;
+            return false;
+        }
+        MountFilterSkip(text, ref index);
+        string expected = string.Empty;
+        if (index < text.Length && text[index] == '"')
+        {
+            index++;
+            int quote = text.IndexOf('"', index);
+            if (quote < 0)
+                quote = text.Length;
+            expected = text.Substring(index, quote - index);
+            index = quote < text.Length ? quote + 1 : quote;
+        }
+        else
+        {
+            start = index;
+            while (index < text.Length && !char.IsWhiteSpace(text[index]) && text[index] != ')')
+                index++;
+            expected = text.Substring(start, index - start);
+        }
+        string actual = field == "type" ? weapon.Type : field == "reach" ? weapon.Reach : string.Empty;
+        bool same = actual == expected;
+        return notEqual ? !same : same;
+    }
+
+    private static bool MountFilterWord(string text, ref int index, string word)
+    {
+        MountFilterSkip(text, ref index);
+        if (index + word.Length > text.Length)
+            return false;
+        if (string.Compare(text, index, word, 0, word.Length, StringComparison.Ordinal) != 0)
+            return false;
+        int after = index + word.Length;
+        if (after < text.Length && char.IsLetter(text[after]))
+            return false;
+        index = after;
+        return true;
+    }
+
+    private static void MountFilterSkip(string text, ref int index)
+    {
+        while (index < text.Length && char.IsWhiteSpace(text[index]))
+            index++;
+    }
+
+    private static decimal MountWeaponRefund(CharacterNode mount)
+    {
+        decimal total = 0;
+        foreach (CharacterNode weapon in mount.Children("weapons", "weapon"))
+        {
+            if (weapon.Field("included") == "True")
+                continue;
+            total += PurchasePrice(PurchaseKind.Weapon, weapon);
+        }
+        return total;
     }
 
     private static string WeaponMountLabel(CharacterNode mount)
@@ -9717,6 +9919,8 @@ public partial class CharacterWindow : Window
         CharacterNode added = character.AddWeaponMount(vehicle, chosenSize.Id, chosenSize.Name, chosenSize.Slots, chosenSize.Avail, chosenSize.Cost, chosenSize.Source, chosenSize.Page, chosenSize.WeaponCategories, chosenVisibility.Id, chosenVisibility.Name, chosenVisibility.Slots, chosenVisibility.Avail, chosenVisibility.Cost, chosenFlexibility.Id, chosenFlexibility.Name, chosenFlexibility.Slots, chosenFlexibility.Avail, chosenFlexibility.Cost, chosenControl.Id, chosenControl.Name, chosenControl.Slots, chosenControl.Avail, chosenControl.Cost);
         if (added == null)
             return;
+        if (chosenSize.WeaponFilter.Length > 0)
+            added.SetField("weaponfilter", chosenSize.WeaponFilter);
         SpendNuyen(character, -WeaponMountPrice(vehicle, added), refresh);
         BindPurchases(list, character, PurchaseKind.Vehicle);
     }
@@ -9843,9 +10047,9 @@ public partial class CharacterWindow : Window
         decimal total = 0;
         foreach (CharacterNode mount in vehicle.Children("weaponmounts", "weaponmount"))
         {
-            if (mount.Field("included") == "True")
-                continue;
-            total += WeaponMountPrice(vehicle, mount);
+            if (mount.Field("included") != "True")
+                total += WeaponMountPrice(vehicle, mount);
+            total += MountWeaponRefund(mount);
         }
         return total;
     }

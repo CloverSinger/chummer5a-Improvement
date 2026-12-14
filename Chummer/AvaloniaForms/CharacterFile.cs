@@ -393,6 +393,43 @@ public sealed class CharacterFile
         return new CharacterNode(item);
     }
 
+    public CharacterNode AddMountedWeapon(CharacterNode mount, string id, string name, string category, string type, string damage, string ap, string mode, string ammo, string accuracy, string reach, string avail, string cost, int rating, string maxRating, string extra, string source, string page)
+    {
+        if (mount == null || mount.Element == null)
+            return null;
+        XElement weapons = mount.Element.Element("weapons");
+        if (weapons == null)
+            mount.Element.Add(weapons = new XElement("weapons"));
+        XElement item = new XElement("weapon",
+            new XElement("sourceid", id ?? string.Empty),
+            new XElement("guid", Guid.NewGuid().ToString("D")),
+            new XElement("name", name ?? string.Empty),
+            new XElement("category", category ?? string.Empty),
+            new XElement("type", type ?? string.Empty),
+            new XElement("damage", damage ?? string.Empty),
+            new XElement("ap", ap ?? string.Empty),
+            new XElement("mode", mode ?? string.Empty),
+            new XElement("ammo", ammo ?? string.Empty),
+            new XElement("accuracy", accuracy ?? string.Empty),
+            new XElement("reach", reach ?? string.Empty),
+            new XElement("avail", avail ?? string.Empty),
+            new XElement("cost", cost ?? string.Empty),
+            new XElement("rating", rating.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new XElement("maxrating", maxRating ?? string.Empty),
+            new XElement("extra", extra ?? string.Empty),
+            new XElement("source", source ?? string.Empty),
+            new XElement("page", page ?? string.Empty),
+            new XElement("parentid", mount.Field("guid")),
+            new XElement("included", "False"),
+            new XElement("equipped", "True"),
+            new XElement("stolen", "False"),
+            new XElement("accessories"),
+            new XElement("notes"),
+            new XElement("notesColor", "Black"));
+        weapons.Add(item);
+        return new CharacterNode(item);
+    }
+
     public CharacterNode AddWeaponAccessory(CharacterNode weapon, string id, string name, string mount, string extraMount, string addMount, string rc, string maxRating, int rating, string conceal, string avail, string cost, string accuracy, string source, string page)
     {
         if (weapon == null || weapon.Element == null)
