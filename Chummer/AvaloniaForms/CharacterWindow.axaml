@@ -76,23 +76,23 @@
           <ListBox x:Name="MartialArtList"/>
         </DockPanel>
       </TabItem>
-      <TabItem Header="Spells, Spirits, Foci">
+      <TabItem x:Name="MagicTab" Header="Spells, Spirits, Foci">
         <DockPanel>
           <TextBlock x:Name="MentorLine" DockPanel.Dock="Top" Margin="0,0,0,6"/>
           <TabControl>
-            <TabItem Header="Spells">
+            <TabItem x:Name="SpellTab" Header="Spells">
               <DockPanel>
                 <Button x:Name="AddSpell" DockPanel.Dock="Top" Content="Add Spell" HorizontalAlignment="Left" Margin="0,0,0,8"/>
                 <ListBox x:Name="SpellList"/>
               </DockPanel>
             </TabItem>
-            <TabItem Header="Spirits">
+            <TabItem x:Name="SpiritTab" Header="Spirits">
               <DockPanel>
                 <Button x:Name="AddSpirit" DockPanel.Dock="Top" Content="Add Spirit" HorizontalAlignment="Left" Margin="0,0,0,8"/>
                 <ListBox x:Name="SpiritList"/>
               </DockPanel>
             </TabItem>
-            <TabItem Header="Foci">
+            <TabItem x:Name="FocusTab" Header="Foci">
               <DockPanel>
                 <Button x:Name="AddFocus" DockPanel.Dock="Top" Content="Add Focus" HorizontalAlignment="Left" Margin="0,0,0,8"/>
                 <ListBox x:Name="FocusList"/>
@@ -110,8 +110,11 @@
           <ListBox x:Name="PowerList"/>
         </DockPanel>
       </TabItem>
-      <TabItem Header="Complex Forms">
-        <ListBox x:Name="ComplexFormList"/>
+      <TabItem x:Name="ComplexFormTab" Header="Complex Forms">
+        <DockPanel>
+          <Button x:Name="AddComplexForm" DockPanel.Dock="Top" Content="Add Complex Form" HorizontalAlignment="Left" Margin="0,0,0,8"/>
+          <ListBox x:Name="ComplexFormList"/>
+        </DockPanel>
       </TabItem>
       <TabItem Header="Critter Powers">
         <ListBox x:Name="CritterPowerList"/>

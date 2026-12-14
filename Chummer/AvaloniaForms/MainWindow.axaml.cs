@@ -28,13 +28,31 @@ public partial class MainWindow : Window
     private readonly CancellationTokenSource _objGenericCancellationTokenSource = new CancellationTokenSource();
     private readonly CancellationToken _objGenericToken;
 
-    public MainWindow()
+    public MainWindow() : this(null)
+    {
+    }
+
+    public MainWindow(IReadOnlyList<string> paths)
     {
         _objGenericToken = _objGenericCancellationTokenSource.Token;
         _strCurrentVersion = GetType().Assembly.GetName().Version?.ToString(3) ?? string.Empty;
         AvaloniaXamlLoader.Load(this);
         toolStrip = this.FindControl<CommandBar>("toolStrip");
         Title = BuildMainTitle();
+        if (paths == null || paths.Count == 0)
+            return;
+        string[] opening = new string[paths.Count];
+        for (int i = 0; i < paths.Count; i++)
+            opening[i] = paths[i];
+        Opened += async (_, __) =>
+        {
+            foreach (string path in opening)
+            {
+                if (string.IsNullOrWhiteSpace(path))
+                    continue;
+                await OpenPath(path);
+            }
+        };
     }
 
     // public CommandBar MainToolStrip => toolStrip;
@@ -114,102 +132,112 @@ public partial class MainWindow : Window
             string path = file.TryGetLocalPath();
             if (string.IsNullOrEmpty(path))
                 path = file.Path.IsAbsoluteUri ? file.Path.LocalPath : file.Path.ToString();
-
-            LoadingWindow progress = new LoadingWindow();
-            progress.Show(this);
-            progress.Reset(1);
-            progress.Step(Path.GetFileName(path));
-            // todo: load xml for comrpessed files
-            string xml = string.Empty;
             try
             {
-                if (path.EndsWith(".chum5lz")) 
-                {
-                    xml = await LZMARead(path);
-                }
-                else
-                {
-                    xml = await XMLRead(path);
-                }
+                await OpenPath(path);
             }
-            catch (Exception ex)
+            finally
             {
-                xml = ex.Message;
+                file.Dispose();
             }
-            progress.Close();
-            string text = string.Empty;
-            CharacterFile character = new CharacterFile();
-            try
-            {
-                character.FromXml(xml);
-            }
-            catch (Exception ex)
-            {
-                text = ex.Message;
-            }
-            CharacterWindow window = new CharacterWindow(character);
-            window.Show(this);
-#if DEBUG
-            
-            // try
-            // {
-            //     foreach (CharacterNode attribute in character.Attributes)
-            //     {
-            //         text += attribute.Field("name") + " - " + attribute.Field("totalvalue") + "\n";
-            //     }
-            // }
-            // catch (Exception ex)
-            // {
-            //     text = ex.Message;
-            // }
-            // try 
-            // {
-            //     Window viewXML = new Window
-            //     {
-            //         Title = "XML",
-            //         Width = 800,
-            //         Height = 600,
-            //         Content = new TextBox
-            //         {
-            //             Text = xml,
-            //             IsReadOnly = true,
-            //             AcceptsReturn = true
-            //         }
-            //     };
-            //     Window viewer = new Window
-            //     {
-            //         Title = Path.GetFileName(path),
-            //         Width = 800,
-            //         Height = 600,
-            //         Content = new TextBox
-            //         {
-            //             Text = text,
-            //             IsReadOnly = true,
-            //             AcceptsReturn = true
-            //         }
-            //     };
-            //     viewer.Show(this);
-            //     viewXML.Show(this);
-            // }
-            // catch (Exception ex)
-            // {
-            //     Window viewer = new Window
-            //     {
-            //         Title = Path.GetFileName(path),
-            //         Width = 800,
-            //         Height = 600,
-            //         Content = new TextBox
-            //         {
-            //             Text = ex.Message,
-            //             IsReadOnly = true,
-            //             AcceptsReturn = true
-            //         }
-            //     };
-            //     viewer.Show(this);
-            // }
-#endif
-            file.Dispose();
         }
+    }
+
+    private async Task OpenPath(string path)
+    {
+        LoadingWindow progress = new LoadingWindow();
+        progress.Show(this);
+        progress.Reset(1);
+        progress.Step(Path.GetFileName(path));
+        // todo: load xml for comrpessed files
+        string xml = string.Empty;
+        try
+        {
+            if (path.EndsWith(".chum5lz")) 
+            {
+                xml = await LZMARead(path);
+            }
+            else
+            {
+                xml = await XMLRead(path);
+            }
+        }
+        catch (Exception ex)
+        {
+            xml = ex.Message;
+        }
+        progress.Close();
+        string text = string.Empty;
+        CharacterFile character = new CharacterFile();
+        try
+        {
+            character.FromXml(xml);
+        }
+        catch (Exception ex)
+        {
+            text = ex.Message;
+        }
+        CharacterWindow window = new CharacterWindow(character);
+        window.Show(this);
+#if DEBUG
+        
+        // try
+        // {
+        //     foreach (CharacterNode attribute in character.Attributes)
+        //     {
+        //         text += attribute.Field("name") + " - " + attribute.Field("totalvalue") + "\n";
+        //     }
+        // }
+        // catch (Exception ex)
+        // {
+        //     text = ex.Message;
+        // }
+        // try 
+        // {
+        //     Window viewXML = new Window
+        //     {
+        //         Title = "XML",
+        //         Width = 800,
+        //         Height = 600,
+        //         Content = new TextBox
+        //         {
+        //             Text = xml,
+        //             IsReadOnly = true,
+        //             AcceptsReturn = true
+        //         }
+        //     };
+        //     Window viewer = new Window
+        //     {
+        //         Title = Path.GetFileName(path),
+        //         Width = 800,
+        //         Height = 600,
+        //         Content = new TextBox
+        //         {
+        //             Text = text,
+        //             IsReadOnly = true,
+        //             AcceptsReturn = true
+        //         }
+        //     };
+        //     viewer.Show(this);
+        //     viewXML.Show(this);
+        // }
+        // catch (Exception ex)
+        // {
+        //     Window viewer = new Window
+        //     {
+        //         Title = Path.GetFileName(path),
+        //         Width = 800,
+        //         Height = 600,
+        //         Content = new TextBox
+        //         {
+        //             Text = ex.Message,
+        //             IsReadOnly = true,
+        //             AcceptsReturn = true
+        //         }
+        //     };
+        //     viewer.Show(this);
+        // }
+#endif
     }
     async Task<string> LZMARead(string path) 
     {

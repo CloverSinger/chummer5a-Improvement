@@ -320,7 +320,7 @@ public partial class CharacterWindow : Window
         ShowSpirits(character, SpendKarma);
         ShowFoci(character, SpendKarma, RefreshFooter);
         ShowPowers(character);
-        List(this, "ComplexFormList").ItemsSource = Lines(character.ComplexForms, "target", "duration", "fv");
+        ShowComplexForms(character, SpendKarma);
         List(this, "CritterPowerList").ItemsSource = Lines(character.CritterPowers, "extra");
         RefreshLimits(character);
         ShowInitiation(character, SpendKarma, () =>
@@ -390,6 +390,38 @@ public partial class CharacterWindow : Window
             sustained.Add(name + "  force " + item.Field("force") + "  hits " + item.Field("nethits"));
         }
         List(this, "SustainedList").ItemsSource = sustained;
+        ShowMagicPages(character);
+    }
+
+    private static bool HasAny(IEnumerable<CharacterNode> nodes)
+    {
+        foreach (CharacterNode node in nodes)
+            return true;
+        return false;
+    }
+
+    private void ShowMagicPages(CharacterFile character)
+    {
+        int magic = FocusMagic(character);
+        int resonance = AttributeTotal(character, "RES");
+        bool sprite = character.Technomancer == "True" && character.Magician != "True" && character.Adept != "True";
+        bool spells = magic > 0 || HasAny(character.Spells);
+        bool foci = magic > 0 || HasAny(character.Foci) || HasAny(character.StackedFoci);
+        bool spirits = (sprite ? resonance > 0 : magic > 0) || HasAny(character.Spirits);
+        bool forms = resonance > 0 || HasAny(character.ComplexForms);
+        this.FindControl<TabItem>("SpellTab").IsVisible = spells;
+        this.FindControl<Button>("AddSpell").IsVisible = magic > 0;
+        this.FindControl<TabItem>("SpiritTab").IsVisible = spirits;
+        this.FindControl<Button>("AddSpirit").IsVisible = sprite ? resonance > 0 : magic > 0;
+        this.FindControl<TabItem>("FocusTab").IsVisible = foci;
+        this.FindControl<Button>("AddFocus").IsVisible = magic > 0;
+        bool mentor = this.FindControl<TextBlock>("MentorLine").Text.Length > 0;
+        this.FindControl<TabItem>("MagicTab").IsVisible = spells || spirits || foci || mentor;
+        this.FindControl<TabItem>("ComplexFormTab").IsVisible = forms;
+        this.FindControl<Button>("AddComplexForm").IsVisible = resonance > 0;
+        ListBox complexForms = this.FindControl<ListBox>("ComplexFormList");
+        if (complexForms.ItemTemplate != null)
+            BindComplexForms(complexForms, character);
     }
 
     private static void FillMonitor(WrapPanel panel, TextBlock label, int max, int overflow, int filled, Action<int> write)
@@ -472,6 +504,8 @@ public partial class CharacterWindow : Window
                     RefreshLimits(character);
                     if (abbrev == "INT" || abbrev == "LOG")
                         refreshKnowledge();
+                    if (abbrev == "MAG" || abbrev == "MAGAdept" || abbrev == "RES")
+                        ShowMagicPages(character);
                 }));
         }
     }
@@ -2579,6 +2613,11 @@ public partial class CharacterWindow : Window
         BindFoci(list, character);
         this.FindControl<Button>("AddFocus").Click += async (_, __) =>
         {
+            if (FocusMagic(character) <= 0)
+            {
+                await Tell("Foci require Magic.");
+                return;
+            }
             int cap = FocusMagic(character);
             if (FocusCount(character) >= cap)
             {
@@ -3775,6 +3814,372 @@ public partial class CharacterWindow : Window
         public CharacterNode Spell;
     }
 
+    private static readonly string[] MatrixAttributes = { "Attack", "Data Processing", "Firewall", "Sleaze" };
+    private static List<ComplexFormInfo> _complexForms;
+
+    private sealed class ComplexFormInfo
+    {
+        public string Id = string.Empty;
+        public string Name = string.Empty;
+        public string Target = string.Empty;
+        public string Duration = string.Empty;
+        public string Fv = string.Empty;
+        public string Source = string.Empty;
+        public string Page = string.Empty;
+        public bool SelectText;
+        public bool MatrixAttribute;
+        public List<RequirementGroup> Requirements = new List<RequirementGroup>();
+    }
+
+    private void ShowComplexForms(CharacterFile character, Action<int> spendKarma)
+    {
+        ListBox list = this.FindControl<ListBox>("ComplexFormList");
+        list.ItemTemplate = new FuncDataTemplate<CharacterNode>((item, _) =>
+        {
+            if (item == null)
+                return new Panel();
+            bool removable = item.Field("grade").Length == 0 || item.Field("grade") == "0";
+            string formula = item.Field("fv");
+            bool leveled = formula.IndexOf('L') >= 0;
+            Grid grid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse(removable ? "*,Auto,Auto,72" : "*,Auto,Auto") };
+            AddCell(grid, new TextBlock { Text = ComplexFormText(item), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap }, 0);
+            CharacterNode captured = item;
+            if (leveled)
+            {
+                int cap = ComplexFormLevelCap(character);
+                int levelValue = Count(captured.Field("level"));
+                if (levelValue < 1)
+                    levelValue = 1;
+                TextBlock levelText = new TextBlock { Text = levelValue.ToString(), FontWeight = FontWeight.Bold, VerticalAlignment = VerticalAlignment.Center, MinWidth = 24 };
+                NumericUpDown level = new NumericUpDown
+                {
+                    Minimum = 1,
+                    Maximum = Math.Max(cap, levelValue),
+                    Value = levelValue,
+                    Increment = 1,
+                    FormatString = "0",
+                    MinWidth = 88,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                TextBlock fadingText = new TextBlock { Text = ComplexFormFading(formula, levelValue), FontWeight = FontWeight.Bold, VerticalAlignment = VerticalAlignment.Center, MinWidth = 24 };
+                level.ValueChanged += (_, __) =>
+                {
+                    if (!level.Value.HasValue)
+                        return;
+                    int next = (int)level.Value.Value;
+                    int current = Count(captured.Field("level"));
+                    if (current < 1)
+                        current = 1;
+                    levelText.Text = next.ToString();
+                    fadingText.Text = ComplexFormFading(formula, next);
+                    if (next == current)
+                        return;
+                    captured.SetField("level", next.ToString());
+                };
+                AddCell(grid, SpiritRating("Level", levelText, level), 1);
+                StackPanel fadingLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+                fadingLine.Children.Add(new TextBlock { Text = "Fading", VerticalAlignment = VerticalAlignment.Center });
+                fadingLine.Children.Add(fadingText);
+                AddCell(grid, fadingLine, 2);
+            }
+            else if (formula.Length > 0)
+            {
+                AddCell(grid, new TextBlock { Text = formula, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) }, 2);
+            }
+            if (!removable)
+                return grid;
+            Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
+            remove.Click += (_, __) =>
+            {
+                int before = character.Created ? 0 : ComplexFormKarmaTotal(character);
+                if (captured.Element.Parent != null)
+                    captured.Element.Remove();
+                if (character.Created)
+                    spendKarma(-4);
+                else
+                    spendKarma(ComplexFormKarmaTotal(character) - before);
+                BindComplexForms(list, character);
+            };
+            AddCell(grid, remove, 3);
+            return grid;
+        });
+        BindComplexForms(list, character);
+        this.FindControl<Button>("AddComplexForm").Click += async (_, __) =>
+        {
+            if (AttributeTotal(character, "RES") <= 0)
+            {
+                await Tell("Complex Forms require Resonance.");
+                return;
+            }
+            if (ComplexFormCount(character) >= AttributeTotal(character, "RES") * 2)
+            {
+                await Tell("The number of Complex Forms cannot exceed twice Resonance.");
+                return;
+            }
+            LoadComplexForms();
+            bool magician = character.Magician == "True";
+            bool adept = character.Adept == "True";
+            RequirementFacts facts = RequirementFactsFor(character, magician, adept, new HashSet<string>());
+            List<CatalogItem> choices = new List<CatalogItem>();
+            foreach (ComplexFormInfo info in _complexForms)
+            {
+                if (!ComplexFormAvailable(character, info))
+                    continue;
+                CatalogItem item = new CatalogItem
+                {
+                    Id = info.Id,
+                    Name = info.Name,
+                    Source = info.Source,
+                    Page = info.Page,
+                    Requirements = info.Requirements
+                };
+                if (!MeetsRequirements(item, facts))
+                    continue;
+                choices.Add(item);
+            }
+            choices.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.CurrentCultureIgnoreCase));
+            CatalogItem chosen = await AskCatalog("Complex Form", choices);
+            if (chosen == null)
+                return;
+            ComplexFormInfo selected = null;
+            foreach (ComplexFormInfo info in _complexForms)
+            {
+                if (info.Id == chosen.Id || info.Name == chosen.Name)
+                {
+                    selected = info;
+                    break;
+                }
+            }
+            if (selected == null)
+                return;
+            string extra = string.Empty;
+            if (selected.MatrixAttribute)
+            {
+                List<CatalogItem> attributes = new List<CatalogItem>();
+                foreach (string attribute in MatrixAttributes)
+                {
+                    if (!ComplexFormHasExtra(character, selected, attribute))
+                        attributes.Add(new CatalogItem { Name = attribute });
+                }
+                CatalogItem attributeChoice = await AskCatalog("Matrix Attribute", attributes);
+                if (attributeChoice == null)
+                    return;
+                extra = attributeChoice.Name;
+            }
+            else if (selected.SelectText)
+            {
+                extra = await AskText("Complex Form", selected.Name);
+                if (extra == null)
+                    return;
+            }
+            if (ComplexFormCount(character) >= AttributeTotal(character, "RES") * 2)
+            {
+                await Tell("The number of Complex Forms cannot exceed twice Resonance.");
+                return;
+            }
+            int before = character.Created ? 0 : ComplexFormKarmaTotal(character);
+            if (character.AddComplexForm(selected.Id, selected.Name, selected.Target, selected.Duration, selected.Fv, extra, selected.Source, selected.Page) == null)
+                return;
+            if (character.Created)
+                spendKarma(4);
+            else
+                spendKarma(ComplexFormKarmaTotal(character) - before);
+            BindComplexForms(list, character);
+        };
+    }
+
+    private static void BindComplexForms(ListBox list, CharacterFile character)
+    {
+        List<CharacterNode> forms = new List<CharacterNode>(character.ComplexForms);
+        forms.Sort((left, right) => string.Compare(ComplexFormText(left), ComplexFormText(right), StringComparison.CurrentCultureIgnoreCase));
+        list.ItemsSource = forms;
+    }
+
+    private static string ComplexFormText(CharacterNode form)
+    {
+        StringBuilder line = new StringBuilder(form.Field("name"));
+        string extra = form.Field("extra");
+        if (extra.Length > 0)
+        {
+            line.Append(" (");
+            line.Append(extra);
+            line.Append(')');
+        }
+        string target = form.Field("target");
+        if (target.Length > 0)
+        {
+            line.Append("  ");
+            line.Append(target);
+        }
+        string duration = ComplexFormDuration(form.Field("duration"));
+        if (duration.Length > 0)
+        {
+            line.Append("  ");
+            line.Append(duration);
+        }
+        string fading = form.Field("fv");
+        if (fading.Length > 0)
+        {
+            line.Append("  ");
+            line.Append(fading);
+        }
+        return line.ToString();
+    }
+
+    private static int ComplexFormLevelCap(CharacterFile character)
+    {
+        int cap = AttributeTotal(character, "RES") * 2;
+        return cap < 1 ? 1 : cap;
+    }
+
+    private static string ComplexFormFading(string formula, int level)
+    {
+        if (formula.Length == 0 || formula.IndexOf('L') < 0)
+            return formula;
+        string expression = formula.Replace("L", level.ToString());
+        int sign = expression.IndexOf('+');
+        if (sign < 0)
+            sign = expression.IndexOf('-', 1);
+        decimal value;
+        if (sign < 0)
+        {
+            if (!decimal.TryParse(expression, out value))
+                return formula;
+        }
+        else
+        {
+            if (!decimal.TryParse(expression.Substring(0, sign), out decimal left) || !decimal.TryParse(expression.Substring(sign + 1), out decimal right))
+                return formula;
+            value = expression[sign] == '+' ? left + right : left - right;
+        }
+        int fading = value >= 0 ? (int)decimal.Ceiling(value) : (int)decimal.Floor(value);
+        if (fading < 2)
+            fading = 2;
+        return fading.ToString();
+    }
+
+    private static string ComplexFormDuration(string value)
+    {
+        switch (value.ToUpperInvariant())
+        {
+            case "P":
+                return "Permanent";
+            case "S":
+                return "Sustained";
+            case "I":
+                return "Instant";
+            case "SPECIAL":
+                return "Special";
+            default:
+                return value;
+        }
+    }
+
+    private static int ComplexFormCount(CharacterFile character)
+    {
+        int count = 0;
+        foreach (CharacterNode form in character.ComplexForms)
+            count++;
+        return count;
+    }
+
+    private static int ComplexFormKarmaTotal(CharacterFile character)
+    {
+        int used = 0;
+        foreach (CharacterNode form in character.ComplexForms)
+        {
+            string grade = form.Field("grade");
+            if (grade.Length > 0 && grade != "0")
+                continue;
+            used++;
+        }
+        return Math.Max(0, used - Count(character.CfpLimit)) * 4;
+    }
+
+    private static bool ComplexFormAvailable(CharacterFile character, ComplexFormInfo info)
+    {
+        if (info.MatrixAttribute)
+        {
+            foreach (string attribute in MatrixAttributes)
+            {
+                if (!ComplexFormHasExtra(character, info, attribute))
+                    return true;
+            }
+            return false;
+        }
+        if (info.SelectText)
+            return true;
+        return !ComplexFormOwned(character, info);
+    }
+
+    private static bool ComplexFormOwned(CharacterFile character, ComplexFormInfo info)
+    {
+        foreach (CharacterNode form in character.ComplexForms)
+        {
+            if ((info.Id.Length > 0 && form.Field("sourceid") == info.Id) || form.Field("name") == info.Name)
+                return true;
+        }
+        return false;
+    }
+
+    private static bool ComplexFormHasExtra(CharacterFile character, ComplexFormInfo info, string extra)
+    {
+        foreach (CharacterNode form in character.ComplexForms)
+        {
+            bool same = (info.Id.Length > 0 && form.Field("sourceid") == info.Id) || form.Field("name") == info.Name;
+            if (same && form.Field("extra") == extra)
+                return true;
+        }
+        return false;
+    }
+
+    private static void LoadComplexForms()
+    {
+        if (_complexForms != null)
+            return;
+        _complexForms = new List<ComplexFormInfo>();
+        string path = DataFilePath("complexforms.xml");
+        if (path.Length == 0)
+            return;
+        XElement forms = XDocument.Load(path).Root?.Element("complexforms");
+        if (forms == null)
+            return;
+        foreach (XElement form in forms.Elements("complexform"))
+        {
+            string name = form.Element("name")?.Value ?? string.Empty;
+            if (name.Length == 0)
+                continue;
+            ComplexFormInfo info = new ComplexFormInfo
+            {
+                Id = form.Element("id")?.Value ?? string.Empty,
+                Name = name,
+                Target = form.Element("target")?.Value ?? string.Empty,
+                Duration = form.Element("duration")?.Value ?? string.Empty,
+                Fv = form.Element("fv")?.Value ?? string.Empty,
+                Source = form.Element("source")?.Value ?? string.Empty,
+                Page = form.Element("page")?.Value ?? string.Empty
+            };
+            XElement select = form.Element("bonus")?.Element("selecttext");
+            if (select != null)
+            {
+                info.SelectText = true;
+                string xpath = select.Attribute("xpath")?.Value ?? string.Empty;
+                info.MatrixAttribute = xpath.IndexOf("matrixattributes", StringComparison.OrdinalIgnoreCase) >= 0;
+            }
+            XElement required = form.Element("required");
+            if (required != null)
+            {
+                foreach (XElement group in required.Elements())
+                {
+                    if (group.Name.LocalName != "allof" && group.Name.LocalName != "oneof")
+                        continue;
+                    info.Requirements.Add(ReadRequirementGroup(group, group.Name.LocalName == "allof"));
+                }
+            }
+            _complexForms.Add(info);
+        }
+    }
+
     private static List<SpellInfo> _spellData;
 
     private void ShowSpells(CharacterFile character, Action<int> spendKarma)
@@ -3812,6 +4217,11 @@ public partial class CharacterWindow : Window
         Button add = this.FindControl<Button>("AddSpell");
         add.Click += async (_, __) =>
         {
+            if (FocusMagic(character) <= 0)
+            {
+                await Tell("Spells require Magic.");
+                return;
+            }
             SpellChoice chosen = await AskSpell(character);
             if (chosen == null)
                 return;

@@ -103,6 +103,7 @@ public sealed class CharacterFile
     public string GameNotes => Field("gamenotes");
     public string Karma => Field("karma");
     public string SpellLimit => Field("spelllimit");
+    public string CfpLimit => Field("cfplimit");
     public string TotalAttributes => Field("totalattributes");
     public string TotalSpecial => Field("totalspecial");
     public string SkillPointsMaximum => ChildField("newskills", "skillptsmax");
@@ -285,6 +286,31 @@ public sealed class CharacterFile
             new XElement("grade", "0"));
         container.Add(spell);
         return new CharacterNode(spell);
+    }
+
+    public CharacterNode AddComplexForm(string id, string name, string target, string duration, string fv, string extra, string source, string page)
+    {
+        if (_character == null)
+            return null;
+        XElement container = _character.Element("complexforms");
+        if (container == null)
+            _character.Add(container = new XElement("complexforms"));
+        XElement form = new XElement("complexform",
+            new XElement("sourceid", id ?? string.Empty),
+            new XElement("guid", Guid.NewGuid().ToString("D")),
+            new XElement("name", name ?? string.Empty),
+            new XElement("useskill"),
+            new XElement("target", target ?? string.Empty),
+            new XElement("duration", duration ?? string.Empty),
+            new XElement("fv", fv ?? string.Empty),
+            new XElement("extra", extra ?? string.Empty),
+            new XElement("source", source ?? string.Empty),
+            new XElement("page", page ?? string.Empty),
+            new XElement("notes"),
+            new XElement("notesColor", "Black"),
+            new XElement("grade", "0"));
+        container.Add(form);
+        return new CharacterNode(form);
     }
 
     public CharacterNode AddSpirit(string name, int force, int services, bool bound, bool sprite, bool ignoreBoundLimit)
