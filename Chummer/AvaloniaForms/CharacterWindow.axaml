@@ -277,7 +277,14 @@
         <ListBox x:Name="CalendarList"/>
       </TabItem>
       <TabItem Header="Sustained">
-        <ListBox x:Name="SustainedList"/>
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+            <Button x:Name="SustainSpell" Content="Sustain Spell"/>
+            <Button x:Name="SustainComplexForm" Content="Sustain Complex Form"/>
+            <Button x:Name="SustainCritterPower" Content="Sustain Critter Power"/>
+          </StackPanel>
+          <ListBox x:Name="SustainedList"/>
+        </DockPanel>
       </TabItem>
     </TabControl>
   </DockPanel>

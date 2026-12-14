@@ -358,16 +358,169 @@ public partial class CharacterWindow : Window
             weeks.Add(week.Field("year") + " week " + week.Field("week") + "  " + week.Field("notes"));
         List(this, "CalendarList").ItemsSource = weeks;
 
-        List<string> sustained = new List<string>();
-        foreach (CharacterNode item in character.Sustained)
-        {
-            string name = character.NameOf(item.Field("linkedobject"));
-            if (name.Length == 0)
-                name = item.Field("linkedobjecttype");
-            sustained.Add(name + "  force " + item.Field("force") + "  hits " + item.Field("nethits"));
-        }
-        List(this, "SustainedList").ItemsSource = sustained;
+        ShowSustained(character);
         ShowMagicPages(character);
+    }
+
+    private sealed class SustainChoice
+    {
+        public string Label = string.Empty;
+        public string Id = string.Empty;
+        public override string ToString()
+        {
+            return Label;
+        }
+    }
+
+    private void ShowSustained(CharacterFile character)
+    {
+        ListBox list = this.FindControl<ListBox>("SustainedList");
+        list.ItemTemplate = new FuncDataTemplate<CharacterNode>((item, _) =>
+        {
+            if (item == null)
+                return new Panel();
+            bool critter = item.Field("linkedobjecttype") == "CritterPower";
+            Grid grid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,Auto,Auto,Auto,104") };
+            AddCell(grid, new TextBlock { Text = SustainedName(character, item), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center }, 0);
+            AddCell(grid, SustainedRating(item, "force", "Force"), 1);
+            AddCell(grid, SustainedRating(item, "nethits", "Net Hits"), 2);
+            if (!critter)
+            {
+                CheckBox self = new CheckBox
+                {
+                    Content = "Self Sustained",
+                    IsChecked = item.Field("self") != "False",
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(12, 0, 0, 0)
+                };
+                self.IsCheckedChanged += (_, __) =>
+                {
+                    bool on = self.IsChecked == true;
+                    if (on == (item.Field("self") != "False"))
+                        return;
+                    item.SetField("self", on ? "True" : "False");
+                };
+                AddCell(grid, self, 3);
+            }
+            Button remove = new Button { Content = "Unsustain", HorizontalAlignment = HorizontalAlignment.Right };
+            remove.Click += (_, __) =>
+            {
+                item.Element?.Remove();
+                BindSustained(list, character);
+            };
+            AddCell(grid, remove, 4);
+            return grid;
+        });
+        this.FindControl<Button>("SustainSpell").Click += async (_, __) => await Sustain(character.Spells, "Spell", "Sustain Spell", "This character has no spells.");
+        this.FindControl<Button>("SustainComplexForm").Click += async (_, __) => await Sustain(character.ComplexForms, "ComplexForm", "Sustain Complex Form", "This character has no complex forms.");
+        this.FindControl<Button>("SustainCritterPower").Click += async (_, __) => await Sustain(character.CritterPowers, "CritterPower", "Sustain Critter Power", "This character has no critter powers.");
+        BindSustained(list, character);
+
+        async Task Sustain(IEnumerable<CharacterNode> owned, string type, string title, string empty)
+        {
+            SustainChoice chosen = await AskSustain(owned, title, empty);
+            if (chosen == null)
+                return;
+            character.AddSustained(chosen.Id, type);
+            BindSustained(list, character);
+        }
+    }
+
+    private static void BindSustained(ListBox list, CharacterFile character)
+    {
+        AvaloniaList<CharacterNode> items = new AvaloniaList<CharacterNode>();
+        foreach (CharacterNode item in character.Sustained)
+            items.Add(item);
+        list.ItemsSource = items;
+    }
+
+    private static string SustainedName(CharacterFile character, CharacterNode item)
+    {
+        CharacterNode linked = character.FindGuid(item.Field("linkedobject"));
+        if (linked == null)
+        {
+            string type = item.Field("linkedobjecttype");
+            return type.Length == 0 ? "Sustained" : type;
+        }
+        string name = linked.Field("name");
+        string extra = linked.Field("extra");
+        if (extra.Length > 0)
+            name = name.Length == 0 ? extra : name + " (" + extra + ")";
+        if (name.Length == 0)
+            name = item.Field("linkedobjecttype");
+        return name;
+    }
+
+    private static Control SustainedRating(CharacterNode item, string field, string label)
+    {
+        int stored = Count(item.Field(field));
+        TextBlock count = new TextBlock { Text = stored.ToString(), FontWeight = FontWeight.Bold, VerticalAlignment = VerticalAlignment.Center, MinWidth = 24 };
+        NumericUpDown spinner = new NumericUpDown
+        {
+            Minimum = 0,
+            Maximum = Math.Max(100, stored),
+            Value = stored,
+            Increment = 1,
+            FormatString = "0",
+            MinWidth = 88,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        spinner.ValueChanged += (_, __) =>
+        {
+            if (!spinner.Value.HasValue)
+                return;
+            int next = (int)spinner.Value.Value;
+            count.Text = next.ToString();
+            if (next == Count(item.Field(field)))
+                return;
+            item.SetField(field, next.ToString());
+        };
+        return SpiritRating(label, count, spinner);
+    }
+
+    private async Task<SustainChoice> AskSustain(IEnumerable<CharacterNode> owned, string title, string empty)
+    {
+        List<SustainChoice> choices = new List<SustainChoice>();
+        foreach (CharacterNode item in owned)
+        {
+            string name = item.Field("name");
+            string extra = item.Field("extra");
+            if (extra.Length > 0)
+                name = name.Length == 0 ? extra : name + " (" + extra + ")";
+            if (name.Length == 0)
+                continue;
+            choices.Add(new SustainChoice { Label = name, Id = item.Field("guid") });
+        }
+        choices.Sort((left, right) => string.Compare(left.Label, right.Label, StringComparison.OrdinalIgnoreCase));
+        Window dialog = new Window
+        {
+            Title = title,
+            Width = 420,
+            Height = choices.Count == 0 ? 160 : 220,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            CanResize = false
+        };
+        ComboBox list = new ComboBox { ItemsSource = choices, HorizontalAlignment = HorizontalAlignment.Stretch };
+        if (choices.Count > 0)
+            list.SelectedIndex = 0;
+        Button add = new Button { Content = "Sustain", MinWidth = 72, IsEnabled = choices.Count > 0 };
+        Button cancel = new Button { Content = "Cancel", MinWidth = 72 };
+        add.Click += (_, __) => dialog.Close(true);
+        cancel.Click += (_, __) => dialog.Close(false);
+        StackPanel buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(add);
+        StackPanel panel = new StackPanel { Margin = new Thickness(12), Spacing = 12 };
+        if (choices.Count == 0)
+            panel.Children.Add(new TextBlock { Text = empty, TextWrapping = TextWrapping.Wrap });
+        else
+            panel.Children.Add(list);
+        panel.Children.Add(buttons);
+        dialog.Content = panel;
+        object result = await dialog.ShowDialog<object>(this);
+        if (!(result is bool accepted) || !accepted)
+            return null;
+        return list.SelectedItem as SustainChoice;
     }
 
     private void ShowCharacterInfo(CharacterFile character, Action refreshIdentity, Action refreshFooter)

@@ -532,6 +532,23 @@ public sealed class CharacterFile
         return new CharacterNode(expense);
     }
 
+    public CharacterNode AddSustained(string linkedId, string linkedType)
+    {
+        if (_character == null)
+            return null;
+        XElement container = _character.Element("sustainedobjects");
+        if (container == null)
+            _character.Add(container = new XElement("sustainedobjects"));
+        XElement item = new XElement("sustainedobject",
+            new XElement("linkedobject", linkedId ?? string.Empty),
+            new XElement("linkedobjecttype", linkedType ?? string.Empty),
+            new XElement("force", "0"),
+            new XElement("nethits", "0"),
+            new XElement("self", "True"));
+        container.Add(item);
+        return new CharacterNode(item);
+    }
+
     public string NameOf(string guid)
     {
         if (_character == null || string.IsNullOrEmpty(guid))
