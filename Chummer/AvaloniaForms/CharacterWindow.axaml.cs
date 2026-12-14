@@ -2120,6 +2120,18 @@ public partial class CharacterWindow : Window
         public string Page = string.Empty;
         public bool Contribute = true;
         public bool NeedsExtra;
+        public bool NoLevels;
+        public int Limit = -1;
+        public int ChargenLimit = -1;
+
+        public int MaxLevels(bool created)
+        {
+            if (NoLevels)
+                return 0;
+            if (!created && ChargenLimit >= 0)
+                return ChargenLimit;
+            return Limit < 0 ? 0 : Limit;
+        }
 
         public override string ToString()
         {
@@ -2132,6 +2144,8 @@ public partial class CharacterWindow : Window
         public bool Header;
         public string Text = string.Empty;
         public CharacterNode Quality;
+        public int Levels;
+        public int MaxLevels;
     }
 
     private static List<QualityInfo> _qualityData;
@@ -2145,28 +2159,63 @@ public partial class CharacterWindow : Window
                 return new Panel();
             if (item.Header)
                 return new TextBlock { Text = item.Text, FontWeight = FontWeight.Bold, Margin = new Thickness(0, 8, 0, 2) };
-            Grid grid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,50,72") };
+            bool leveled = item.MaxLevels > 1;
+            Grid grid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse(leveled ? "*,72,50,72" : "*,50,72") };
             string text = item.Quality.Field("name");
             string extra = item.Quality.Field("extra");
             if (extra.Length > 0)
                 text += " (" + extra + ")";
+            if (item.MaxLevels == 1)
+                text += " " + item.Levels;
             AddCell(grid, new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap }, 0);
-            AddCell(grid, new TextBlock { Text = item.Quality.Field("bp"), VerticalAlignment = VerticalAlignment.Center }, 1);
+            int column = 1;
+            if (leveled)
+            {
+                CharacterNode captured = item.Quality;
+                int shown = item.Levels;
+                NumericUpDown level = new NumericUpDown
+                {
+                    Minimum = 1,
+                    Maximum = Math.Max(item.MaxLevels, shown),
+                    Value = shown,
+                    Increment = 1,
+                    FormatString = "0",
+                    Width = 72,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                level.ValueChanged += (_, __) =>
+                {
+                    int next = level.Value.HasValue ? (int)level.Value.Value : shown;
+                    if (next == QualityLevel(character, captured))
+                        return;
+                    SetQualityLevel(character, captured, next, spendKarma);
+                    BindQualities(list, character);
+                };
+                AddCell(grid, level, column);
+                column++;
+            }
+            int karma = Count(item.Quality.Field("bp")) * Math.Max(item.Levels, 1);
+            AddCell(grid, new TextBlock { Text = karma.ToString(), VerticalAlignment = VerticalAlignment.Center }, column);
+            column++;
             if (CanRemoveQuality(item.Quality))
             {
                 CharacterNode captured = item.Quality;
                 Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
                 remove.Click += (_, __) =>
                 {
-                    int karma = Count(captured.Field("bp"));
-                    bool contribute = captured.Field("contributetobp") != "False";
-                    if (captured.Element.Parent != null)
-                        captured.Element.Remove();
-                    if (contribute)
-                        spendKarma(-karma);
+                    List<CharacterNode> copies = item.MaxLevels > 0 ? QualityCopies(character, captured) : new List<CharacterNode> { captured };
+                    foreach (CharacterNode copy in copies)
+                    {
+                        int cost = Count(copy.Field("bp"));
+                        bool contribute = copy.Field("contributetobp") != "False";
+                        if (copy.Element.Parent != null)
+                            copy.Element.Remove();
+                        if (contribute)
+                            spendKarma(-cost);
+                    }
                     BindQualities(list, character);
                 };
-                AddCell(grid, remove, 2);
+                AddCell(grid, remove, column);
             }
             return grid;
         });
@@ -2214,17 +2263,101 @@ public partial class CharacterWindow : Window
     private static void AddQualityGroup(AvaloniaList<QualityRow> items, CharacterFile character, string type)
     {
         bool header = false;
+        HashSet<string> seen = new HashSet<string>();
         foreach (CharacterNode quality in character.Qualities)
         {
             if (quality.Field("qualitytype") != type)
+                continue;
+            int max = QualityMaxLevels(quality, character.Created);
+            if (max > 0 && !seen.Add(QualityKey(quality)))
                 continue;
             if (!header)
             {
                 items.Add(new QualityRow { Header = true, Text = type });
                 header = true;
             }
-            items.Add(new QualityRow { Quality = quality });
+            items.Add(new QualityRow
+            {
+                Quality = quality,
+                Levels = max > 0 ? QualityLevel(character, quality) : 1,
+                MaxLevels = max
+            });
         }
+    }
+
+    private static void SetQualityLevel(CharacterFile character, CharacterNode quality, int level, Action<int> spendKarma)
+    {
+        if (level < 1)
+            level = 1;
+        List<CharacterNode> copies = QualityCopies(character, quality);
+        int current = copies.Count;
+        if (level == current || copies.Count == 0)
+            return;
+        CharacterNode sample = copies[0];
+        int cost = Count(sample.Field("bp"));
+        bool contribute = sample.Field("contributetobp") != "False";
+        if (level > current)
+        {
+            for (int i = current; i < level; i++)
+            {
+                CharacterNode added = character.AddQuality(sample.Field("sourceid"), sample.Field("name"), sample.Field("extra"), cost, sample.Field("qualitytype"), sample.Field("source"), sample.Field("page"), contribute);
+                if (added != null && sample.Field("sourcename").Length > 0)
+                    added.SetField("sourcename", sample.Field("sourcename"));
+            }
+            if (contribute)
+                spendKarma(cost * (level - current));
+            return;
+        }
+        int removed = 0;
+        for (int i = copies.Count - 1; i >= 0 && current - removed > level; i--)
+        {
+            if (!CanRemoveQuality(copies[i]))
+                continue;
+            if (copies[i].Element.Parent != null)
+                copies[i].Element.Remove();
+            removed++;
+        }
+        if (contribute && removed > 0)
+            spendKarma(-cost * removed);
+    }
+
+    private static int QualityLevel(CharacterFile character, CharacterNode quality)
+    {
+        return QualityCopies(character, quality).Count;
+    }
+
+    private static List<CharacterNode> QualityCopies(CharacterFile character, CharacterNode quality)
+    {
+        List<CharacterNode> copies = new List<CharacterNode>();
+        string key = QualityKey(quality);
+        foreach (CharacterNode other in character.Qualities)
+        {
+            if (QualityKey(other) == key)
+                copies.Add(other);
+        }
+        return copies;
+    }
+
+    private static string QualityKey(CharacterNode quality)
+    {
+        string id = quality.Field("sourceid");
+        if (id.Length == 0)
+            id = quality.Field("name");
+        return id + "|" + quality.Field("extra") + "|" + quality.Field("qualitytype") + "|" + quality.Field("sourcename");
+    }
+
+    private static int QualityMaxLevels(CharacterNode quality, bool created)
+    {
+        LoadQualityData();
+        string id = quality.Field("sourceid");
+        foreach (QualityInfo info in _qualityData)
+        {
+            if (id.Length > 0 && info.Id == id)
+                return info.MaxLevels(created);
+            if (id.Length == 0 && info.Name == quality.Field("name"))
+                return info.MaxLevels(created);
+        }
+        return 0;
     }
 
     private static bool CanRemoveQuality(CharacterNode quality)
@@ -2350,6 +2483,11 @@ public partial class CharacterWindow : Window
                 Contribute = (quality.Element("contributetobp")?.Value ?? string.Empty) != "False"
             };
             int.TryParse(quality.Element("karma")?.Value, out info.Karma);
+            info.NoLevels = quality.Element("nolevels") != null;
+            if (int.TryParse(quality.Element("limit")?.Value, out int limit))
+                info.Limit = limit;
+            if (int.TryParse(quality.Element("chargenlimit")?.Value, out int chargenLimit))
+                info.ChargenLimit = chargenLimit;
             XElement bonus = quality.Element("bonus");
             if (bonus != null)
             {
@@ -2390,7 +2528,10 @@ public partial class CharacterWindow : Window
             if (later < 0)
                 continue;
             string line = Join(quality, "extra");
-            if (later > 0)
+            int max = QualityMaxLevels(quality, true);
+            if (max > 0)
+                line += " " + (later + 1);
+            else if (later > 0)
                 line += " (" + (later + 1) + ")";
             lines.Add(line);
         }
