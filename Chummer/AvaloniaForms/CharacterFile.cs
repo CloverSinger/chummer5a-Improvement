@@ -223,6 +223,65 @@ public sealed class CharacterFile
         return new CharacterNode(quality);
     }
 
+    public CharacterNode AddInitiationGrade(int grade, bool technomancer, bool group, bool ordeal, bool schooling)
+    {
+        if (_character == null)
+            return null;
+        XElement container = _character.Element("initiationgrades");
+        if (container == null)
+            _character.Add(container = new XElement("initiationgrades"));
+        XElement node = new XElement("initiationgrade",
+            new XElement("guid", Guid.NewGuid().ToString("D")),
+            new XElement("res", technomancer ? "True" : "False"),
+            new XElement("grade", grade.ToString()),
+            new XElement("group", group ? "True" : "False"),
+            new XElement("ordeal", ordeal ? "True" : "False"),
+            new XElement("schooling", schooling ? "True" : "False"),
+            new XElement("notes"),
+            new XElement("notesColor", "Black"));
+        container.Add(node);
+        SetField(technomancer ? "submersiongrade" : "initiategrade", grade.ToString());
+        return new CharacterNode(node);
+    }
+
+    public CharacterNode AddMetamagic(string id, string name, string source, string page, int grade, bool echo)
+    {
+        return AddCatalogItem("metamagics", "metamagic", id, name, source, page, grade, echo ? "Echo" : "Metamagic");
+    }
+
+    public CharacterNode AddArt(string id, string name, string source, string page, int grade)
+    {
+        return AddCatalogItem("arts", "art", id, name, source, page, grade, "Metamagic");
+    }
+
+    public CharacterNode AddEnhancement(string id, string name, string source, string page, int grade)
+    {
+        return AddCatalogItem("enhancements", "enhancement", id, name, source, page, grade, "Metamagic");
+    }
+
+    private CharacterNode AddCatalogItem(string containerName, string itemName, string id, string name, string source, string page, int grade, string improvementSource)
+    {
+        if (_character == null)
+            return null;
+        XElement container = _character.Element(containerName);
+        if (container == null)
+            _character.Add(container = new XElement(containerName));
+        XElement node = new XElement(itemName,
+            new XElement("sourceid", id ?? string.Empty),
+            new XElement("guid", Guid.NewGuid().ToString("D")),
+            new XElement("name", name ?? string.Empty),
+            new XElement("source", source ?? string.Empty),
+            new XElement("paidwithkarma", "False"),
+            new XElement("page", page ?? string.Empty),
+            new XElement("grade", grade.ToString()),
+            new XElement("bonus"),
+            new XElement("improvementsource", improvementSource),
+            new XElement("notes"),
+            new XElement("notesColor", "Black"));
+        container.Add(node);
+        return new CharacterNode(node);
+    }
+
     public CharacterNode AddKnowledgeSkill(string name, string category)
     {
         if (_character == null)

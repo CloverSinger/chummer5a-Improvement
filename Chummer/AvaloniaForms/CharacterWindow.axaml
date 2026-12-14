@@ -102,20 +102,17 @@
         <ListBox x:Name="LimitList"/>
       </TabItem>
       <TabItem Header="Initiation">
-        <TabControl>
-          <TabItem Header="Grades">
-            <ListBox x:Name="InitiationGradeList"/>
-          </TabItem>
-          <TabItem Header="Metamagics">
-            <ListBox x:Name="MetamagicList"/>
-          </TabItem>
-          <TabItem Header="Arts">
-            <ListBox x:Name="ArtList"/>
-          </TabItem>
-          <TabItem Header="Enhancements">
-            <ListBox x:Name="EnhancementList"/>
-          </TabItem>
-        </TabControl>
+        <DockPanel>
+          <StackPanel x:Name="InitiationControls" DockPanel.Dock="Top" Orientation="Horizontal" Spacing="12" Margin="0,0,0,8">
+            <CheckBox x:Name="InitiationGroup" Content="Group" VerticalAlignment="Center"/>
+            <CheckBox x:Name="InitiationOrdeal" Content="Ordeal" VerticalAlignment="Center"/>
+            <CheckBox x:Name="InitiationSchooling" Content="Schooling" VerticalAlignment="Center"/>
+            <Button x:Name="AddInitiation" Content="Initiate" VerticalAlignment="Center"/>
+          </StackPanel>
+          <ScrollViewer>
+            <StackPanel x:Name="InitiationRows" Spacing="8"/>
+          </ScrollViewer>
+        </DockPanel>
       </TabItem>
       <TabItem Header="AI Programs">
         <ListBox x:Name="AIProgramList"/>

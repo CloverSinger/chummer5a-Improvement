@@ -38,16 +38,19 @@ public partial class CharacterWindow : Window
             "Player " + character.PlayerName;
 
         TextBlock footer = this.FindControl<TextBlock>("Footer");
-        string footerTail =
-            "Street Cred " + character.StreetCred + "    Notoriety " + character.Notoriety + "    Public Awareness " + character.PublicAwareness + "\n" +
-            "Essence " + character.TotalEssence + "    Initiate " + character.InitiateGrade + "    Submersion " + character.SubmersionGrade +
-            "    Primary Arm " + character.PrimaryArm +
-            (character.GroupName.Length == 0 ? string.Empty : "    Group " + character.GroupName) +
-            (character.Tradition == null ? string.Empty : "    Tradition " + character.Tradition.Field("name") + " " + character.Tradition.Field("drain")) + "\n" +
-            "Walk " + character.Walk + "    Run " + character.Run + "    Sprint " + character.Sprint + "    Initiative Dice " + character.InitiativeDice + "\n" +
-            "Physical " + character.PhysicalCMFilled + "/" + character.PhysicalCM + "    Stun " + character.StunCMFilled + "/" + character.StunCM + "\n" +
-            Roles(character) + "\n" +
-            Priorities(character);
+        string FooterTail()
+        {
+            return
+                "Street Cred " + character.StreetCred + "    Notoriety " + character.Notoriety + "    Public Awareness " + character.PublicAwareness + "\n" +
+                "Essence " + character.TotalEssence + "    Initiate " + character.InitiateGrade + "    Submersion " + character.SubmersionGrade +
+                "    Primary Arm " + character.PrimaryArm +
+                (character.GroupName.Length == 0 ? string.Empty : "    Group " + character.GroupName) +
+                (character.Tradition == null ? string.Empty : "    Tradition " + character.Tradition.Field("name") + " " + character.Tradition.Field("drain")) + "\n" +
+                "Walk " + character.Walk + "    Run " + character.Run + "    Sprint " + character.Sprint + "    Initiative Dice " + character.InitiativeDice + "\n" +
+                "Physical " + character.PhysicalCMFilled + "/" + character.PhysicalCM + "    Stun " + character.StunCMFilled + "/" + character.StunCM + "\n" +
+                Roles(character) + "\n" +
+                Priorities(character);
+        }
         int karmaRemaining = Count(character.Karma);
         int attributePool = Count(character.TotalAttributes);
         int specialPool = Count(character.TotalSpecial);
@@ -71,7 +74,7 @@ public partial class CharacterWindow : Window
                     "Skills " + skillRemaining + " of " + skillPool +
                     "    Skill Groups " + skillGroupRemaining + " of " + skillGroupPool +
                     "    Knowledge " + knowledgeRemaining + " of " + knowledgePool + "\n") +
-                footerTail;
+                FooterTail();
         }
         void ApplyKnowledge(int rankDelta, bool poolChanged)
         {
@@ -316,7 +319,7 @@ public partial class CharacterWindow : Window
         AddGrouped(spells, character.Spells, "category", new[]
         {
             "Combat", "Detection", "Health", "Illusion", "Manipulation", "Enchantments", "Rituals"
-        }, (lines, spell, indent) => lines.Add(indent + Join(spell, "type", "range", "damage", "duration", "dv")));
+        }, (lines, spell, indent) => lines.Add(indent + Join(spell, "extra" , "type", "range", "damage", "duration", "dv")));
         List(this, "SpellList").ItemsSource = spells;
         StringBuilder mentors = new StringBuilder();
         foreach (CharacterNode mentor in character.MentorSpirits)
@@ -344,16 +347,13 @@ public partial class CharacterWindow : Window
         List(this, "ComplexFormList").ItemsSource = Lines(character.ComplexForms, "target", "duration", "fv");
         List(this, "CritterPowerList").ItemsSource = Lines(character.CritterPowers, "extra");
         List(this, "LimitList").ItemsSource = Lines(character.LimitModifiers, "limit", "bonus", "condition");
-        List<string> grades = new List<string>();
-        foreach (CharacterNode grade in character.InitiationGrades)
+        ShowInitiation(character, SpendKarma, () =>
         {
-            string kind = grade.Field("res") == "True" ? "Submersion" : "Initiation";
-            grades.Add(kind + " " + grade.Field("grade"));
-        }
-        List(this, "InitiationGradeList").ItemsSource = grades;
-        List(this, "MetamagicList").ItemsSource = Lines(character.Metamagics);
-        List(this, "ArtList").ItemsSource = Lines(character.Arts);
-        List(this, "EnhancementList").ItemsSource = Lines(character.Enhancements);
+            if (character.Created)
+                List(this, "AttributeList").ItemsSource = AttributeLines(character);
+            else
+                ShowAttributeEditor(character, SpendKarma, SpendAttributePoints, () => ApplyKnowledge(0, true));
+        });
         List(this, "AIProgramList").ItemsSource = Lines(character.AIPrograms, "extra", "requiresprogram");
 
         List<string> cyberwares = new List<string>();
@@ -469,6 +469,7 @@ public partial class CharacterWindow : Window
         this.FindControl<ListBox>("AttributeList").IsVisible = false;
         this.FindControl<ScrollViewer>("AttributeEditor").IsVisible = true;
         StackPanel rows = this.FindControl<StackPanel>("AttributeRows");
+        rows.Children.Clear();
         rows.Children.Add(PointHeader());
         foreach (CharacterNode attribute in OrderedAttributes(character))
         {
@@ -477,6 +478,8 @@ public partial class CharacterWindow : Window
             string abbrev = attribute.Field("name");
             if (abbrev == "MAG" || abbrev == "MAGAdept")
                 max += Count(character.InitiateGrade);
+            else if (abbrev == "RES")
+                max += Count(character.SubmersionGrade);
             bool special = IsSpecial(abbrev);
             rows.Children.Add(PointRow(
                 AttributeName(attribute.Field("name")),
@@ -1502,6 +1505,543 @@ public partial class CharacterWindow : Window
         int shownBase = groupBase > 0 ? groupBase : Count(skill.Field("base"));
         int shownKarma = Count(skill.Field("karma")) + groupKarma;
         return SkillName(skill) + "  " + shownBase + " / " + shownKarma;
+    }
+
+    private sealed class CatalogItem
+    {
+        public string Id = string.Empty;
+        public string Name = string.Empty;
+        public string Source = string.Empty;
+        public string Page = string.Empty;
+        public bool Magician;
+        public bool Adept;
+        public bool Flagged;
+        public List<RequirementGroup> Requirements = new List<RequirementGroup>();
+
+        public override string ToString()
+        {
+            return Name;
+        }
+    }
+
+    private sealed class RequirementGroup
+    {
+        public bool All;
+        public List<RequirementClause> Clauses = new List<RequirementClause>();
+    }
+
+    private sealed class RequirementClause
+    {
+        public string Kind = string.Empty;
+        public string Name = string.Empty;
+        public string Extra = string.Empty;
+        public RequirementGroup Nested;
+    }
+
+    private sealed class RequirementFacts
+    {
+        public HashSet<string> Arts = new HashSet<string>();
+        public HashSet<string> Qualities = new HashSet<string>();
+        public Dictionary<string, HashSet<string>> QualityExtras = new Dictionary<string, HashSet<string>>();
+        public HashSet<string> Metamagics = new HashSet<string>();
+        public HashSet<string> Spells = new HashSet<string>();
+        public HashSet<string> MartialArts = new HashSet<string>();
+        public HashSet<string> CritterPowers = new HashSet<string>();
+        public HashSet<string> Powers = new HashSet<string>();
+        public string Tradition = string.Empty;
+        public string SpiritForm = string.Empty;
+        public int InitiateGrade;
+    }
+
+    private static List<CatalogItem> _metamagicCatalog;
+    private static List<CatalogItem> _echoCatalog;
+    private static List<CatalogItem> _artCatalog;
+    private static List<CatalogItem> _enhancementCatalog;
+
+    private void ShowInitiation(CharacterFile character, Action<int> spendKarma, Action refreshAttributes)
+    {
+        bool magic = character.Magician == "True" || character.Adept == "True";
+        bool techno = !magic && character.Technomancer == "True";
+        bool available = magic || techno;
+        this.FindControl<StackPanel>("InitiationControls").IsVisible = available;
+        CheckBox groupBox = this.FindControl<CheckBox>("InitiationGroup");
+        CheckBox ordealBox = this.FindControl<CheckBox>("InitiationOrdeal");
+        CheckBox schoolingBox = this.FindControl<CheckBox>("InitiationSchooling");
+        groupBox.Content = techno ? "Network" : "Group";
+        ordealBox.Content = techno ? "Task" : "Ordeal";
+        Button add = this.FindControl<Button>("AddInitiation");
+        add.Content = techno ? "Submerge" : "Initiate";
+        StackPanel rows = this.FindControl<StackPanel>("InitiationRows");
+        void Rebuild()
+        {
+            rows.Children.Clear();
+            List<CharacterNode> grades = new List<CharacterNode>(character.InitiationGrades);
+            grades.Sort((left, right) => Count(left.Field("grade")).CompareTo(Count(right.Field("grade"))));
+            int highestMagic = 0;
+            int highestResonance = 0;
+            foreach (CharacterNode grade in grades)
+            {
+                int number = Count(grade.Field("grade"));
+                if (grade.Field("res") == "True")
+                    highestResonance = Math.Max(highestResonance, number);
+                else
+                    highestMagic = Math.Max(highestMagic, number);
+            }
+            foreach (CharacterNode grade in grades)
+            {
+                bool echo = grade.Field("res") == "True";
+                rows.Children.Add(InitiationGradeBlock(character, grade, echo, echo ? highestResonance : highestMagic, spendKarma, Rebuild, refreshAttributes));
+            }
+        }
+        add.Click += async (_, __) =>
+        {
+            int current = techno ? Count(character.SubmersionGrade) : Count(character.InitiateGrade);
+            int next = current + 1;
+            int cap = AttributeTotal(character, techno ? "RES" : "MAG");
+            if (next > cap)
+            {
+                await Tell(techno
+                    ? "Submersion grade cannot exceed Resonance."
+                    : "Initiation grade cannot exceed Magic.");
+                return;
+            }
+            bool group = groupBox.IsChecked == true;
+            bool ordeal = ordealBox.IsChecked == true;
+            bool schooling = schoolingBox.IsChecked == true;
+            if (character.AddInitiationGrade(next, techno, group, ordeal, schooling) == null)
+                return;
+            spendKarma(InitiationCost(next, techno, group, ordeal, schooling));
+            refreshAttributes();
+            Rebuild();
+        };
+        Rebuild();
+    }
+
+    private Control InitiationGradeBlock(CharacterFile character, CharacterNode grade, bool techno, int highest, Action<int> spendKarma, Action rebuild, Action refreshAttributes)
+    {
+        bool echo = grade.Field("res") == "True";
+        int number = Count(grade.Field("grade"));
+        bool group = grade.Field("group") == "True";
+        bool ordeal = grade.Field("ordeal") == "True";
+        bool schooling = grade.Field("schooling") == "True";
+        string title = (echo ? "Submersion" : "Initiation") + " " + number;
+        List<string> marks = new List<string>();
+        if (group)
+            marks.Add(echo ? "Network" : "Group");
+        if (ordeal)
+            marks.Add(echo ? "Task" : "Ordeal");
+        if (schooling)
+            marks.Add("Schooling");
+        if (marks.Count > 0)
+            title += " (" + string.Join(", ", marks) + ")";
+        title += "    " + InitiationCost(number, echo, group, ordeal, schooling) + " karma";
+        StackPanel block = new StackPanel { Spacing = 4 };
+        Grid head = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,80") };
+        AddCell(head, new TextBlock { Text = title, FontWeight = FontWeight.Bold, VerticalAlignment = VerticalAlignment.Center }, 0);
+        if (number == highest)
+        {
+            Button remove = new Button { Content = "Remove", HorizontalAlignment = HorizontalAlignment.Right };
+            remove.Click += (_, __) =>
+            {
+                RemoveGradeContents(character, number, echo);
+                if (grade.Element.Parent != null)
+                    grade.Element.Remove();
+                int left = 0;
+                foreach (CharacterNode other in character.InitiationGrades)
+                {
+                    if ((other.Field("res") == "True") != echo)
+                        continue;
+                    left = Math.Max(left, Count(other.Field("grade")));
+                }
+                character.SetField(echo ? "submersiongrade" : "initiategrade", left.ToString());
+                spendKarma(-InitiationCost(number, echo, group, ordeal, schooling));
+                refreshAttributes();
+                rebuild();
+            };
+            AddCell(head, remove, 1);
+        }
+        block.Children.Add(head);
+        block.Children.Add(InitiationChoice(character, number, echo, echo ? "Echo" : "Metamagic", true, rebuild));
+        if (!echo)
+        {
+            block.Children.Add(InitiationChoice(character, number, false, "Art", true, rebuild));
+            block.Children.Add(InitiationChoice(character, number, false, "Enhancement", false, rebuild));
+        }
+        return block;
+    }
+
+    private Control InitiationChoice(CharacterFile character, int grade, bool echo, string kind, bool single, Action rebuild)
+    {
+        StackPanel line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(16, 0, 0, 0) };
+        List<CharacterNode> owned = OwnedForGrade(character, grade, echo, kind);
+        if (owned.Count == 0)
+            line.Children.Add(new TextBlock { Text = kind, VerticalAlignment = VerticalAlignment.Center });
+        foreach (CharacterNode item in owned)
+        {
+            line.Children.Add(new TextBlock { Text = kind + "  " + item.Field("name"), VerticalAlignment = VerticalAlignment.Center });
+            CharacterNode captured = item;
+            Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
+            remove.Click += (_, __) =>
+            {
+                if (captured.Element.Parent != null)
+                    captured.Element.Remove();
+                rebuild();
+            };
+            line.Children.Add(remove);
+        }
+        if (!single || owned.Count == 0)
+        {
+            Button add = new Button { Content = "Add " + kind, VerticalAlignment = VerticalAlignment.Center };
+            add.Click += async (_, __) =>
+            {
+                CatalogItem chosen = await AskCatalog(kind, AvailableCatalog(character, kind, echo));
+                if (chosen == null)
+                    return;
+                if (kind == "Art")
+                    character.AddArt(chosen.Id, chosen.Name, chosen.Source, chosen.Page, grade);
+                else if (kind == "Enhancement")
+                    character.AddEnhancement(chosen.Id, chosen.Name, chosen.Source, chosen.Page, grade);
+                else
+                    character.AddMetamagic(chosen.Id, chosen.Name, chosen.Source, chosen.Page, grade, echo);
+                rebuild();
+            };
+            line.Children.Add(add);
+        }
+        return line;
+    }
+
+    private static List<CharacterNode> OwnedForGrade(CharacterFile character, int grade, bool echo, string kind)
+    {
+        List<CharacterNode> owned = new List<CharacterNode>();
+        IEnumerable<CharacterNode> source = kind == "Art" ? character.Arts : kind == "Enhancement" ? character.Enhancements : character.Metamagics;
+        foreach (CharacterNode item in source)
+        {
+            if (Count(item.Field("grade")) != grade)
+                continue;
+            if (kind != "Art" && kind != "Enhancement" && (item.Field("improvementsource") == "Echo") != echo)
+                continue;
+            owned.Add(item);
+        }
+        return owned;
+    }
+
+    private static void RemoveGradeContents(CharacterFile character, int grade, bool echo)
+    {
+        List<CharacterNode> remove = new List<CharacterNode>();
+        remove.AddRange(OwnedForGrade(character, grade, echo, echo ? "Echo" : "Metamagic"));
+        if (!echo)
+        {
+            remove.AddRange(OwnedForGrade(character, grade, false, "Art"));
+            remove.AddRange(OwnedForGrade(character, grade, false, "Enhancement"));
+        }
+        foreach (CharacterNode item in remove)
+        {
+            if (item.Element.Parent != null)
+                item.Element.Remove();
+        }
+    }
+
+    private static int AttributeTotal(CharacterFile character, string abbrev)
+    {
+        foreach (CharacterNode attribute in character.Attributes)
+        {
+            if (attribute.Field("name") == abbrev)
+                return Count(attribute.Field("totalvalue"));
+        }
+        return 0;
+    }
+
+    private static int InitiationCost(int grade, bool techno, bool group, bool ordeal, bool schooling)
+    {
+        decimal cost = 10 + grade * 3;
+        decimal multiplier = 1m;
+        if (group)
+            multiplier -= 0.1m;
+        if (ordeal)
+            multiplier -= techno ? 0.2m : 0.1m;
+        if (schooling)
+            multiplier -= 0.1m;
+        if (multiplier < 0)
+            multiplier = 0;
+        decimal amount = cost * multiplier;
+        return (int)(amount >= 0 ? decimal.Ceiling(amount) : decimal.Floor(amount));
+    }
+
+    private List<CatalogItem> AvailableCatalog(CharacterFile character, string kind, bool echo)
+    {
+        LoadInitiationData();
+        List<CatalogItem> source = kind == "Art" ? _artCatalog : kind == "Enhancement" ? _enhancementCatalog : echo ? _echoCatalog : _metamagicCatalog;
+        HashSet<string> owned = new HashSet<string>();
+        IEnumerable<CharacterNode> existing = kind == "Art" ? character.Arts : kind == "Enhancement" ? character.Enhancements : character.Metamagics;
+        foreach (CharacterNode item in existing)
+        {
+            if (item.Field("name").Length > 0)
+                owned.Add(item.Field("name"));
+        }
+        bool magician = character.Magician == "True";
+        bool adept = character.Adept == "True";
+        RequirementFacts facts = null;
+        if (kind != "Art" && kind != "Enhancement" && !echo)
+            facts = RequirementFactsFor(character, magician, adept, owned);
+        List<CatalogItem> available = new List<CatalogItem>();
+        foreach (CatalogItem item in source)
+        {
+            if (owned.Contains(item.Name))
+                continue;
+            if (facts != null && item.Flagged && !(magician && item.Magician) && !(adept && item.Adept))
+                continue;
+            if (facts != null && !MeetsRequirements(item, facts))
+                continue;
+            available.Add(item);
+        }
+        available.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.CurrentCultureIgnoreCase));
+        return available;
+    }
+
+    private static void LoadInitiationData()
+    {
+        if (_metamagicCatalog != null)
+            return;
+        _metamagicCatalog = ReadCatalog("metamagic.xml", "metamagics", "metamagic");
+        _echoCatalog = ReadCatalog("echoes.xml", "echoes", "echo");
+        _artCatalog = ReadCatalog("metamagic.xml", "arts", "art");
+        _enhancementCatalog = ReadCatalog("powers.xml", "enhancements", "enhancement");
+    }
+
+    private static List<CatalogItem> ReadCatalog(string file, string container, string itemName)
+    {
+        List<CatalogItem> items = new List<CatalogItem>();
+        string path = DataFilePath(file);
+        if (path.Length == 0)
+            return items;
+        XElement root = XDocument.Load(path).Root?.Element(container);
+        if (root == null)
+            return items;
+        foreach (XElement item in root.Elements(itemName))
+        {
+            string name = item.Element("name")?.Value ?? string.Empty;
+            if (name.Length == 0)
+                continue;
+            CatalogItem info = new CatalogItem
+            {
+                Id = item.Element("id")?.Value ?? string.Empty,
+                Name = name,
+                Source = item.Element("source")?.Value ?? string.Empty,
+                Page = item.Element("page")?.Value ?? string.Empty
+            };
+            XElement magician = item.Element("magician");
+            XElement adept = item.Element("adept");
+            info.Flagged = magician != null || adept != null;
+            info.Magician = magician != null && magician.Value == "True";
+            info.Adept = adept != null && adept.Value == "True";
+            XElement required = item.Element("required");
+            if (required != null)
+            {
+                foreach (XElement group in required.Elements())
+                {
+                    if (group.Name.LocalName != "allof" && group.Name.LocalName != "oneof")
+                        continue;
+                    info.Requirements.Add(ReadRequirementGroup(group, group.Name.LocalName == "allof"));
+                }
+            }
+            items.Add(info);
+        }
+        return items;
+    }
+
+    private static RequirementGroup ReadRequirementGroup(XElement group, bool all)
+    {
+        RequirementGroup requirement = new RequirementGroup { All = all };
+        foreach (XElement clause in group.Elements())
+        {
+            RequirementClause parsed = new RequirementClause { Kind = clause.Name.LocalName };
+            if (clause.Name.LocalName == "group" || clause.Name.LocalName == "grouponeof")
+                parsed.Nested = ReadRequirementGroup(clause, clause.Name.LocalName == "group");
+            else
+            {
+                parsed.Name = clause.Value == null ? string.Empty : clause.Value.Trim();
+                parsed.Extra = clause.Attribute("extra")?.Value ?? string.Empty;
+                if (parsed.Name.Length == 0)
+                    continue;
+            }
+            requirement.Clauses.Add(parsed);
+        }
+        return requirement;
+    }
+
+    private static RequirementFacts RequirementFactsFor(CharacterFile character, bool magician, bool adept, HashSet<string> metamagics)
+    {
+        RequirementFacts facts = new RequirementFacts { Metamagics = metamagics, InitiateGrade = Count(character.InitiateGrade) };
+        AddNames(facts.Arts, character.Arts);
+        AddNames(facts.Spells, character.Spells);
+        AddNames(facts.MartialArts, character.MartialArts);
+        AddNames(facts.CritterPowers, character.CritterPowers);
+        AddNames(facts.Powers, character.Powers);
+        foreach (CharacterNode quality in character.Qualities)
+        {
+            string name = quality.Field("name");
+            if (name.Length == 0)
+                continue;
+            facts.Qualities.Add(name);
+            string extra = quality.Field("extra");
+            if (extra.Length == 0)
+                continue;
+            if (!facts.QualityExtras.TryGetValue(name, out HashSet<string> extras))
+                facts.QualityExtras.Add(name, extras = new HashSet<string>());
+            extras.Add(extra);
+        }
+        if (magician && adept)
+            facts.Qualities.Add("Mystic Adept");
+        else if (adept)
+            facts.Qualities.Add("Adept");
+        CharacterNode tradition = character.Tradition;
+        if (tradition != null)
+        {
+            facts.Tradition = tradition.Field("name");
+            facts.SpiritForm = tradition.Field("spiritform");
+        }
+        return facts;
+    }
+
+    private static void AddNames(HashSet<string> names, IEnumerable<CharacterNode> nodes)
+    {
+        foreach (CharacterNode node in nodes)
+        {
+            if (node.Field("name").Length > 0)
+                names.Add(node.Field("name"));
+        }
+    }
+
+    private static bool MeetsRequirements(CatalogItem item, RequirementFacts facts)
+    {
+        foreach (RequirementGroup requirement in item.Requirements)
+        {
+            if (!RequirementGroupMet(requirement, facts))
+                return false;
+        }
+        return true;
+    }
+
+    private static bool RequirementGroupMet(RequirementGroup requirement, RequirementFacts facts)
+    {
+        if (requirement.All)
+        {
+            foreach (RequirementClause clause in requirement.Clauses)
+            {
+                if (!RequirementClauseMet(clause, facts))
+                    return false;
+            }
+            return true;
+        }
+        foreach (RequirementClause clause in requirement.Clauses)
+        {
+            if (RequirementClauseMet(clause, facts))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool RequirementClauseMet(RequirementClause clause, RequirementFacts facts)
+    {
+        if (clause.Nested != null)
+            return RequirementGroupMet(clause.Nested, facts);
+        switch (clause.Kind)
+        {
+            case "art":
+                return facts.Arts.Contains(clause.Name);
+            case "quality":
+                if (!facts.Qualities.Contains(clause.Name))
+                    return false;
+                return clause.Extra.Length == 0 || facts.QualityExtras.TryGetValue(clause.Name, out HashSet<string> extras) && extras.Contains(clause.Extra);
+            case "metamagic":
+                return facts.Metamagics.Contains(clause.Name);
+            case "spell":
+                return facts.Spells.Contains(clause.Name);
+            case "tradition":
+                return facts.Tradition == clause.Name;
+            case "initiategrade":
+                return facts.InitiateGrade >= Count(clause.Name);
+            case "martialart":
+                return facts.MartialArts.Contains(clause.Name);
+            case "critterpower":
+                return facts.CritterPowers.Contains(clause.Name);
+            case "power":
+                return facts.Powers.Contains(clause.Name);
+            case "traditionspiritform":
+                return facts.SpiritForm == clause.Name;
+            default:
+                return false;
+        }
+    }
+
+    private async Task<CatalogItem> AskCatalog(string title, IReadOnlyList<CatalogItem> items)
+    {
+        if (items.Count == 0)
+        {
+            await Tell("Nothing available to add.");
+            return null;
+        }
+        Window dialog = new Window
+        {
+            Title = title,
+            Width = 420,
+            Height = 480,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        TextBox filter = new TextBox { Watermark = "Filter" };
+        ListBox choices = new ListBox();
+        void RefreshChoices()
+        {
+            string text = filter.Text == null ? string.Empty : filter.Text.Trim();
+            List<CatalogItem> match = new List<CatalogItem>();
+            foreach (CatalogItem item in items)
+            {
+                if (text.Length > 0 && item.Name.IndexOf(text, StringComparison.OrdinalIgnoreCase) < 0)
+                    continue;
+                match.Add(item);
+            }
+            choices.ItemsSource = match;
+        }
+        filter.TextChanged += (_, __) => RefreshChoices();
+        RefreshChoices();
+        Button add = new Button { Content = "Add", MinWidth = 72 };
+        Button cancel = new Button { Content = "Cancel", MinWidth = 72 };
+        add.Click += (_, __) => dialog.Close(true);
+        cancel.Click += (_, __) => dialog.Close(false);
+        StackPanel buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Margin = new Thickness(0, 8, 0, 0) };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(add);
+        DockPanel panel = new DockPanel { Margin = new Thickness(12) };
+        DockPanel.SetDock(filter, Dock.Top);
+        filter.Margin = new Thickness(0, 0, 0, 8);
+        DockPanel.SetDock(buttons, Dock.Bottom);
+        panel.Children.Add(filter);
+        panel.Children.Add(buttons);
+        panel.Children.Add(choices);
+        dialog.Content = panel;
+        object result = await dialog.ShowDialog<object>(this);
+        if (!(result is bool accepted) || !accepted)
+            return null;
+        return choices.SelectedItem as CatalogItem;
+    }
+
+    private async Task Tell(string text)
+    {
+        Window dialog = new Window
+        {
+            Title = "Initiation",
+            Width = 420,
+            Height = 160,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            CanResize = false
+        };
+        Button close = new Button { Content = "OK", MinWidth = 72, HorizontalAlignment = HorizontalAlignment.Right };
+        close.Click += (_, __) => dialog.Close();
+        StackPanel panel = new StackPanel { Margin = new Thickness(12), Spacing = 12 };
+        panel.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(close);
+        dialog.Content = panel;
+        await dialog.ShowDialog<object>(this);
     }
 
     private sealed class QualityInfo
