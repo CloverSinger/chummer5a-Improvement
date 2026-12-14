@@ -71,7 +71,7 @@ public partial class CharacterWindow : Window
         void RefreshFooter()
         {
             footer.Text =
-                "Karma " + karmaRemaining + "    Nuyen " + character.Nuyen + "\n" +
+                "Karma " + karmaRemaining + "    Nuyen " + (character.Created ? character.Nuyen : PointText(CreationNuyen(character))) + "\n" +
                 "Attributes " + attributeRemaining + " of " + attributePool +
                 "    Special " + specialRemaining + " of " + specialPool + "\n" +
                 (character.Created ? string.Empty :
@@ -4062,12 +4062,162 @@ public partial class CharacterWindow : Window
 
     private static void SpendNuyen(CharacterFile character, decimal delta, Action refreshFooter)
     {
+        if (!character.Created)
+        {
+            if (refreshFooter != null)
+                refreshFooter();
+            return;
+        }
         if (delta == 0)
             return;
         decimal nuyen = DecimalOf(character.Nuyen) + delta;
         character.SetField("nuyen", PointText(nuyen));
         if (refreshFooter != null)
             refreshFooter();
+    }
+
+    private static decimal CreationNuyen(CharacterFile character)
+    {
+        decimal karma = DecimalOf(character.NuyenBP);
+        decimal cap = DecimalOf(character.NuyenMaxBP);
+        if (cap > 0 && karma > cap)
+            karma = cap;
+        if (karma < 0)
+            karma = 0;
+        decimal total = karma * 2000 + DecimalOf(character.StartingNuyen);
+        foreach (CharacterNode gear in character.Gears)
+            total -= CreationGear(gear);
+        foreach (CharacterNode ware in character.Cyberwares)
+            total -= CyberwareNuyen(ware);
+        foreach (CharacterNode armor in character.Armors)
+        {
+            if (armor.Field("included") == "True")
+                continue;
+            total -= PurchasePrice(PurchaseKind.Armor, armor);
+            total -= ArmorModRefund(armor);
+            foreach (CharacterNode gear in armor.Children("gears", "gear"))
+                total -= CreationGear(gear);
+        }
+        foreach (CharacterNode weapon in character.Weapons)
+        {
+            if (weapon.Field("included") == "True")
+                continue;
+            total -= PurchasePrice(PurchaseKind.Weapon, weapon);
+            total -= WeaponAccessoryRefund(weapon);
+        }
+        foreach (CharacterNode vehicle in character.Vehicles)
+        {
+            if (vehicle.Field("included") == "True")
+                continue;
+            total -= PurchasePrice(PurchaseKind.Vehicle, vehicle);
+        }
+        foreach (CharacterNode drug in character.Drugs)
+            total -= PurchasePrice(PurchaseKind.Drug, drug);
+        foreach (CharacterNode lifestyle in character.Lifestyles)
+        {
+            decimal cost = PurchasePrice(PurchaseKind.Lifestyle, lifestyle);
+            if (lifestyle.Field("trustfund") != "True")
+                cost *= 1 + LifestyleMetatypePercent(character, lifestyle) / 100;
+            total -= cost;
+        }
+        return total;
+    }
+
+    private sealed class LifestyleRate
+    {
+        public string Lifestyle = string.Empty;
+        public decimal Percent;
+        public bool Basic;
+    }
+
+    private static Dictionary<string, List<LifestyleRate>> _lifestyleRates;
+
+    private static decimal LifestyleMetatypePercent(CharacterFile character, CharacterNode lifestyle)
+    {
+        List<LifestyleRate> rates = LifestyleRates(character.Metatype, character.Metavariant);
+        string type = lifestyle.Field("type");
+        bool standard = type.Length == 0 || type == "Standard";
+        string name = lifestyle.Field("baselifestyle");
+        if (name.Length == 0)
+            name = lifestyle.Field("name");
+        decimal percent = 0;
+        foreach (LifestyleRate rate in rates)
+        {
+            if (rate.Basic && !standard)
+                continue;
+            if (rate.Lifestyle.Length > 0 && rate.Lifestyle != name)
+                continue;
+            percent += rate.Percent;
+        }
+        return percent;
+    }
+
+    private static List<LifestyleRate> LifestyleRates(string metatype, string variant)
+    {
+        if (_lifestyleRates == null)
+            LoadLifestyleRates();
+        string key = metatype + "\n" + (variant == null ? string.Empty : variant);
+        if (_lifestyleRates.TryGetValue(key, out List<LifestyleRate> rates))
+            return rates;
+        if (variant != null && variant.Length > 0 && _lifestyleRates.TryGetValue(metatype + "\n", out rates))
+            return rates;
+        return new List<LifestyleRate>();
+    }
+
+    private static void LoadLifestyleRates()
+    {
+        _lifestyleRates = new Dictionary<string, List<LifestyleRate>>();
+        string path = DataFilePath("metatypes.xml");
+        if (path.Length == 0)
+            return;
+        XElement root = XDocument.Load(path).Root;
+        XElement types = root?.Element("metatypes");
+        if (types == null)
+            return;
+        foreach (XElement metatype in types.Elements("metatype"))
+        {
+            string name = metatype.Element("name")?.Value ?? string.Empty;
+            if (name.Length == 0)
+                continue;
+            _lifestyleRates[name + "\n"] = ReadLifestyleRates(metatype.Element("bonus"));
+            XElement variants = metatype.Element("metavariants");
+            if (variants == null)
+                continue;
+            foreach (XElement variant in variants.Elements("metavariant"))
+            {
+                string variantName = variant.Element("name")?.Value ?? string.Empty;
+                if (variantName.Length == 0)
+                    continue;
+                _lifestyleRates[name + "\n" + variantName] = ReadLifestyleRates(variant.Element("bonus"));
+            }
+        }
+    }
+
+    private static List<LifestyleRate> ReadLifestyleRates(XElement bonus)
+    {
+        List<LifestyleRate> rates = new List<LifestyleRate>();
+        if (bonus == null)
+            return rates;
+        foreach (XElement child in bonus.Elements())
+        {
+            bool basic = child.Name.LocalName == "basiclifestylecost";
+            if (!basic && child.Name.LocalName != "lifestylecost")
+                continue;
+            rates.Add(new LifestyleRate
+            {
+                Lifestyle = child.Attribute("lifestyle")?.Value ?? string.Empty,
+                Percent = DecimalOf(child.Value),
+                Basic = basic
+            });
+        }
+        return rates;
+    }
+
+    private static decimal CreationGear(CharacterNode gear)
+    {
+        if (gear.Field("included") == "True")
+            return 0;
+        return GearNuyen(gear);
     }
 
     private async Task<int?> AskForce(int maximum)
@@ -7852,7 +8002,7 @@ public partial class CharacterWindow : Window
             bool accessoryButton = weapon && WeaponAllowsAccessories(captured);
             Grid grid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse(drug ? "*,160,72" : accessoryButton || armor ? "*,Auto,72" : "*,72") };
             StackPanel text = new StackPanel();
-            text.Children.Add(new TextBlock { Text = PurchaseText(kind, item.Item), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+            text.Children.Add(new TextBlock { Text = PurchaseText(character, kind, item.Item), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
             if (weapon)
             {
                 foreach (CharacterNode accessory in captured.Children("accessories", "accessory"))
@@ -8023,30 +8173,30 @@ public partial class CharacterWindow : Window
         List<CharacterNode> remaining = new List<CharacterNode>(kind == PurchaseKind.Armor ? character.Armors : kind == PurchaseKind.Weapon ? character.Weapons : kind == PurchaseKind.Drug ? character.Drugs : kind == PurchaseKind.Lifestyle ? character.Lifestyles : character.Vehicles);
         if (kind == PurchaseKind.Armor || kind == PurchaseKind.Weapon || kind == PurchaseKind.Vehicle)
         {
-            AddPurchaseGroup(items, remaining, kind, "location", string.Empty, string.Empty);
+            AddPurchaseGroup(character, items, remaining, kind, "location", string.Empty, string.Empty);
             List<CharacterNode> locations = new List<CharacterNode>(kind == PurchaseKind.Armor ? character.ArmorLocations : kind == PurchaseKind.Weapon ? character.WeaponLocations : character.VehicleLocations);
             locations.Sort((left, right) => Count(left.Field("sortorder")).CompareTo(Count(right.Field("sortorder"))));
             foreach (CharacterNode location in locations)
-                AddPurchaseGroup(items, remaining, kind, "location", location.Field("guid"), location.Field("name"));
+                AddPurchaseGroup(character, items, remaining, kind, "location", location.Field("guid"), location.Field("name"));
             while (remaining.Count > 0)
-                AddPurchaseGroup(items, remaining, kind, "location", remaining[0].Field("location"), "Other");
+                AddPurchaseGroup(character, items, remaining, kind, "location", remaining[0].Field("location"), "Other");
         }
         else if (kind == PurchaseKind.Drug)
         {
             foreach (string category in _drugCategories)
-                AddPurchaseGroup(items, remaining, kind, "category", category, category);
+                AddPurchaseGroup(character, items, remaining, kind, "category", category, category);
             while (remaining.Count > 0)
             {
                 string category = remaining[0].Field("category");
-                AddPurchaseGroup(items, remaining, kind, "category", category, category.Length == 0 ? "Drugs" : category);
+                AddPurchaseGroup(character, items, remaining, kind, "category", category, category.Length == 0 ? "Drugs" : category);
             }
         }
         else
-            AddPurchaseGroup(items, remaining, kind, "name", null, string.Empty);
+            AddPurchaseGroup(character, items, remaining, kind, "name", null, string.Empty);
         list.ItemsSource = items;
     }
 
-    private static void AddPurchaseGroup(AvaloniaList<PurchaseRow> items, List<CharacterNode> remaining, PurchaseKind kind, string field, string value, string header)
+    private static void AddPurchaseGroup(CharacterFile character, AvaloniaList<PurchaseRow> items, List<CharacterNode> remaining, PurchaseKind kind, string field, string value, string header)
     {
         List<CharacterNode> matched = new List<CharacterNode>();
         for (int i = remaining.Count - 1; i >= 0; i--)
@@ -8058,14 +8208,14 @@ public partial class CharacterWindow : Window
         }
         if (matched.Count == 0)
             return;
-        matched.Sort((left, right) => string.Compare(PurchaseText(kind, left), PurchaseText(kind, right), StringComparison.CurrentCultureIgnoreCase));
+        matched.Sort((left, right) => string.Compare(PurchaseText(character, kind, left), PurchaseText(character, kind, right), StringComparison.CurrentCultureIgnoreCase));
         if (header.Length > 0)
             items.Add(new PurchaseRow { Header = true, Text = header });
         foreach (CharacterNode item in matched)
             items.Add(new PurchaseRow { Item = item });
     }
 
-    private static string PurchaseText(PurchaseKind kind, CharacterNode item)
+    private static string PurchaseText(CharacterFile character, PurchaseKind kind, CharacterNode item)
     {
         StringBuilder line = new StringBuilder(item.Field("name"));
         string extra = item.Field("extra");
@@ -8117,7 +8267,7 @@ public partial class CharacterWindow : Window
         else
         {
             line.Append("  ");
-            line.Append(item.Field("cost"));
+            line.Append(LifestyleCostText(character, item));
             int months = Count(item.Field("months"));
             if (months <= 0)
                 months = 1;
@@ -8212,6 +8362,17 @@ public partial class CharacterWindow : Window
             return DecimalOf(item.Field("cost")) * months;
         }
         return CyberwareFormula(item.Field("cost"), Count(item.Field("rating")));
+    }
+
+    private static string LifestyleCostText(CharacterFile character, CharacterNode lifestyle)
+    {
+        string cost = lifestyle.Field("cost");
+        decimal monthly = DecimalOf(cost);
+        if (cost.Length > 0 && monthly == 0 && cost.Trim() != "0")
+            return cost;
+        if (lifestyle.Field("trustfund") != "True")
+            monthly *= 1 + LifestyleMetatypePercent(character, lifestyle) / 100;
+        return PointText(monthly);
     }
 
     private static decimal DrugGradeCost(string name)

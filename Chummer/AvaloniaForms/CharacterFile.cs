@@ -115,6 +115,9 @@ public sealed class CharacterFile
     public string SkillPointsMaximum => ChildField("newskills", "skillptsmax");
     public string SkillGroupPointsMaximum => ChildField("newskills", "skillgrpsmax");
     public string Nuyen => Field("nuyen");
+    public string StartingNuyen => Field("startingnuyen");
+    public string NuyenBP => Field("nuyenbp");
+    public string NuyenMaxBP => Field("nuyenmaxbp");
     public string StreetCred => Field("streetcred");
     public string Notoriety => Field("notoriety");
     public string PublicAwareness => Field("publicawareness");
