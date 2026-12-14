@@ -402,9 +402,9 @@ public partial class CharacterWindow : Window
 
     private void ShowMagicPages(CharacterFile character)
     {
-        int magic = FocusMagic(character);
-        int resonance = AttributeTotal(character, "RES");
-        bool sprite = character.Technomancer == "True" && character.Magician != "True" && character.Adept != "True";
+        int magic = character.MagicEnabled == "True" ? FocusMagic(character) : 0;
+        int resonance = character.ResonanceEnabled == "True" ? AttributeTotal(character, "RES") : 0;
+        bool sprite = character.ResonanceEnabled == "True" && character.MagicEnabled != "True";
         bool spells = magic > 0 || HasAny(character.Spells);
         bool foci = magic > 0 || HasAny(character.Foci) || HasAny(character.StackedFoci);
         bool spirits = (sprite ? resonance > 0 : magic > 0) || HasAny(character.Spirits);
@@ -463,13 +463,31 @@ public partial class CharacterWindow : Window
     {
         List<string> lines = new List<string>();
         foreach (CharacterNode attribute in OrderedAttributes(character))
-            lines.Add(AttributeLine(attribute));
+            lines.Add(attribute.Field("name") == "ESS" ? EssenceLine(character, attribute) : AttributeLine(attribute));
         return lines;
     }
 
     private static List<CharacterNode> OrderedAttributes(CharacterFile character)
     {
-        return Ordered(character.Attributes, "name", new[] { "BOD", "AGI", "REA", "STR", "WIL", "LOG", "INT", "CHA" });
+        List<CharacterNode> ordered = Ordered(character.Attributes, "name", new[] { "BOD", "AGI", "REA", "STR", "WIL", "LOG", "INT", "CHA" });
+        for (int i = ordered.Count - 1; i >= 0; i--)
+        {
+            if (!AttributeShown(character, ordered[i]))
+                ordered.RemoveAt(i);
+        }
+        return ordered;
+    }
+
+    private static bool AttributeShown(CharacterFile character, CharacterNode attribute)
+    {
+        string name = attribute.Field("name");
+        if (name == "MAG")
+            return character.MagicEnabled == "True";
+        if (name == "MAGAdept")
+            return character.MagicEnabled == "True" && (Count(attribute.Field("base")) > 0 || Count(attribute.Field("karma")) > 0 || Count(attribute.Field("totalvalue")) > 0);
+        if (name == "RES")
+            return character.ResonanceEnabled == "True";
+        return true;
     }
 
     private void ShowAttributeEditor(CharacterFile character, Action<int> spendKarma, Action<bool, int> spendAttributePoints, Action refreshKnowledge)
@@ -484,6 +502,11 @@ public partial class CharacterWindow : Window
             int min = Count(attribute.Field("metatypemin"));
             int max = Count(attribute.Field("metatypemax"));
             string abbrev = attribute.Field("name");
+            if (abbrev == "ESS")
+            {
+                rows.Children.Add(PointGrid("Essence", EssenceValue(character, attribute), null, null, null));
+                continue;
+            }
             if (abbrev == "MAG" || abbrev == "MAGAdept")
                 max += Count(character.InitiateGrade);
             else if (abbrev == "RES")
@@ -1023,6 +1046,8 @@ public partial class CharacterWindow : Window
         {
             if (IsSpecial(attribute.Field("name")) != special)
                 continue;
+            if (!AttributeShown(character, attribute))
+                continue;
             sum += Count(attribute.Field("base"));
         }
         return sum;
@@ -1348,6 +1373,22 @@ public partial class CharacterWindow : Window
         return AttributeName(attribute.Field("name")) + "  " + attribute.Field("metatypemin") + "/" + attribute.Field("metatypemax") + "  " + attribute.Field("base") + "  " + attribute.Field("totalvalue");
     }
 
+    private static string EssenceLine(CharacterFile character, CharacterNode attribute)
+    {
+        return "Essence  " + EssenceValue(character, attribute);
+    }
+
+    private static string EssenceValue(CharacterFile character, CharacterNode attribute)
+    {
+        string current = character.TotalEssence;
+        if (current.Length == 0)
+            current = attribute.Field("metatypemax");
+        string max = attribute.Field("metatypemax");
+        if (max.Length == 0)
+            return current;
+        return current + " / " + max;
+    }
+
     private static string AttributeName(string abbrev)
     {
         switch (abbrev)
@@ -1596,8 +1637,8 @@ public partial class CharacterWindow : Window
 
     private void ShowInitiation(CharacterFile character, Action<int> spendKarma, Action refreshAttributes)
     {
-        bool magic = character.Magician == "True" || character.Adept == "True";
-        bool techno = !magic && character.Technomancer == "True";
+        bool magic = character.MagicEnabled == "True";
+        bool techno = !magic && character.ResonanceEnabled == "True";
         bool available = magic || techno;
         this.FindControl<StackPanel>("InitiationControls").IsVisible = available;
         CheckBox groupBox = this.FindControl<CheckBox>("InitiationGroup");
@@ -1972,7 +2013,7 @@ public partial class CharacterWindow : Window
         {
             Metamagics = metamagics,
             InitiateGrade = Count(character.InitiateGrade),
-            MagicEnabled = magician || adept
+            MagicEnabled = character.MagicEnabled == "True"
         };
         AddNames(facts.Arts, character.Arts);
         AddNames(facts.Spells, character.Spells);
@@ -3418,7 +3459,7 @@ public partial class CharacterWindow : Window
 
     private void ShowSpirits(CharacterFile character, Action<int> spendKarma)
     {
-        bool sprite = character.Technomancer == "True" && character.Magician != "True" && character.Adept != "True";
+        bool sprite = character.ResonanceEnabled == "True" && character.MagicEnabled != "True";
         Button add = this.FindControl<Button>("AddSpirit");
         add.Content = sprite ? "Add Sprite" : "Add Spirit";
         ListBox list = this.FindControl<ListBox>("SpiritList");
@@ -4531,14 +4572,14 @@ public partial class CharacterWindow : Window
     {
         string[] abbrevs = { "BOD", "AGI", "REA", "STR", "CHA", "INT", "LOG", "WIL", "EDG", "MAG", "RES", "DEP" };
         List<string> allowed = new List<string>();
-        bool magic = character.Magician == "True" || character.Adept == "True";
+        bool magic = character.MagicEnabled == "True";
         foreach (string abbrev in abbrevs)
         {
             if (spell.ExcludedAttributes.Contains(abbrev))
                 continue;
             if (abbrev == "MAG" && !magic)
                 continue;
-            if (abbrev == "RES" && character.Technomancer != "True")
+            if (abbrev == "RES" && character.ResonanceEnabled != "True")
                 continue;
             if (abbrev == "DEP" && AttributeTotal(character, "DEP") <= 0)
                 continue;

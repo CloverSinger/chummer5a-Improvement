@@ -86,6 +86,8 @@ public sealed class CharacterFile
     public string Magician => Field("magician");
     public string Adept => Field("adept");
     public string Technomancer => Field("technomancer");
+    public string MagicEnabled => Field("magenabled");
+    public string ResonanceEnabled => Field("resenabled");
     public string AdvancedPrograms => Field("ai");
     public string Critter => Field("critter");
     public string Gender => Field("gender");
