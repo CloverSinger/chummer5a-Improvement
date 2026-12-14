@@ -266,9 +266,12 @@ public partial class CharacterWindow : Window
                 Improve = 1,
                 Newly = 1,
                 CanRemove = knowledgeElements.Contains(skill.Element),
+                Character = character,
                 SpendKarma = SpendKarma,
                 SpendBase = knowledgeElements.Contains(skill.Element) ? delta => ApplyKnowledge(delta, false) : null
             });
+            foreach (SkillVisual row in knowledgeItems)
+                row.Items = knowledgeItems;
             UseSkillList("KnowledgeList", knowledgeItems);
             Button addKnowledge = this.FindControl<Button>("AddKnowledge");
             addKnowledge.IsVisible = true;
@@ -277,9 +280,19 @@ public partial class CharacterWindow : Window
                 string[] chosen = await AskKnowledgeSkill(knowledgeCategories);
                 if (chosen == null)
                     return;
+                bool native = false;
+                if (chosen[1] == "Language" && NativeLanguageRoom(character, null))
+                {
+                    bool? answer = await AskNative(chosen[0]);
+                    if (answer == null)
+                        return;
+                    native = answer.Value;
+                }
                 CharacterNode skill = character.AddKnowledgeSkill(chosen[0], chosen[1]);
                 if (skill == null)
                     return;
+                if (native)
+                    skill.SetField("isnativelanguage", "True");
                 knowledgeElements.Add(skill.Element);
                 SkillVisual row = new SkillVisual
                 {
@@ -289,6 +302,7 @@ public partial class CharacterWindow : Window
                     Improve = 1,
                     Newly = 1,
                     CanRemove = true,
+                    Character = character,
                     SpendKarma = SpendKarma,
                     SpendBase = delta => ApplyKnowledge(delta, false),
                     Items = knowledgeItems
@@ -1512,33 +1526,40 @@ public partial class CharacterWindow : Window
         if (item.Career)
             return CareerSkillRow(item);
         StackPanel block = new StackPanel();
-        Action<Control> remove = item.CanRemove ? _ => DropKnowledge(item) : (Action<Control>)null;
-        block.Children.Add(PointRow(SkillName(item.Skill), string.Empty, item.Skill, 6, false, (spentBase, spentKarma) => SkillKarmaCost(spentBase, spentBase + spentKarma, item.Improve, item.Newly), item.SpendKarma, item.SpendBase, item.Group, null, remove));
-        AddSpecStrip(block, item.Skill, item.Created, item.SpendKarma, item.SpendBase);
+        bool native = IsNativeLanguage(item.Skill);
+        Action<Control> remove = item.CanRemove && !native ? _ => DropKnowledge(item) : (Action<Control>)null;
+        block.Children.Add(PointRow(SkillName(item.Skill), string.Empty, item.Skill, 6, false, (spentBase, spentKarma) => SkillKarmaCost(spentBase, spentBase + spentKarma, item.Improve, item.Newly), item.SpendKarma, item.SpendBase, item.Group, null, remove, null, null, native));
+        if (!item.Career && item.CanRemove && IsLanguage(item.Skill))
+            AddNativeBox(block, item);
+        if (!native)
+            AddSpecStrip(block, item.Skill, item.Created, item.SpendKarma, item.SpendBase);
         return block;
     }
 
     private Control CareerSkillRow(SkillVisual item)
     {
         StackPanel block = new StackPanel();
-        Grid line = new Grid { ColumnDefinitions = ColumnDefinitions.Parse(item.CanRemove ? "*,72" : "*") };
+        bool native = IsNativeLanguage(item.Skill);
+        Grid line = new Grid { ColumnDefinitions = ColumnDefinitions.Parse(item.CanRemove && !native ? "*,72" : "*") };
         AddCell(line, new TextBlock { Text = SkillLine(item.Character, item.Skill), VerticalAlignment = VerticalAlignment.Center }, 0);
-        if (item.CanRemove)
+        if (item.CanRemove && !native)
         {
             Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
             remove.Click += (_, __) => DropKnowledge(item);
             AddCell(line, remove, 1);
         }
         block.Children.Add(line);
-        AddSpecStrip(block, item.Skill, item.Created, item.SpendKarma, item.SpendBase);
+        if (!native)
+            AddSpecStrip(block, item.Skill, item.Created, item.SpendKarma, item.SpendBase);
         return block;
     }
 
     private Control EditableKnowledgeRow(SkillVisual item)
     {
         CharacterNode skill = item.Skill;
+        bool native = IsNativeLanguage(skill);
         StackPanel block = new StackPanel();
-        Grid grid = (Grid)PointRow(skill.Field("name"), string.Empty, skill, 6, false, (spentBase, spentKarma) => SkillKarmaCost(spentBase, spentBase + spentKarma, 1, 1), item.SpendKarma, item.SpendBase);
+        Grid grid = (Grid)PointRow(skill.Field("name"), string.Empty, skill, 6, false, (spentBase, spentKarma) => SkillKarmaCost(spentBase, spentBase + spentKarma, 1, 1), item.SpendKarma, item.SpendBase, null, null, null, null, null, native);
         grid.ColumnDefinitions = ColumnDefinitions.Parse("2*,140,120,120,40");
         TextBox name = new TextBox { Text = skill.Field("name"), VerticalAlignment = VerticalAlignment.Center };
         name.TextChanged += (_, __) => skill.SetField("name", name.Text ?? string.Empty);
@@ -1550,16 +1571,31 @@ public partial class CharacterWindow : Window
                 return;
             skill.SetField("skillcategory", chosen);
             skill.SetField("type", chosen);
-            PlaceSkillRow(item.Items, item, chosen);
+            if (IsNativeLanguage(skill) && chosen != "Language")
+                skill.SetField("isnativelanguage", "False");
+            SkillVisual replacement = CopySkillVisual(item);
+            if (item.Items != null)
+            {
+                int index = item.Items.IndexOf(item);
+                if (index >= 0)
+                    item.Items[index] = replacement;
+            }
+            PlaceSkillRow(item.Items, replacement, chosen);
         };
         ReplaceColumn(grid, 0, name);
         ReplaceColumn(grid, 1, category);
-        grid.ColumnDefinitions = ColumnDefinitions.Parse("2*,140,120,120,40,72");
-        Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
-        remove.Click += (_, __) => DropKnowledge(item);
-        AddCell(grid, remove, 5);
+        if (!native)
+        {
+            grid.ColumnDefinitions = ColumnDefinitions.Parse("2*,140,120,120,40,72");
+            Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
+            remove.Click += (_, __) => DropKnowledge(item);
+            AddCell(grid, remove, 5);
+        }
         block.Children.Add(grid);
-        AddSpecStrip(block, skill, false, item.SpendKarma, item.SpendBase);
+        if (!item.Career && IsLanguage(skill))
+            AddNativeBox(block, item);
+        if (!native)
+            AddSpecStrip(block, skill, false, item.SpendKarma, item.SpendBase);
         return block;
     }
 
@@ -1570,6 +1606,180 @@ public partial class CharacterWindow : Window
             return;
         item.Items.Remove(item);
         RemoveEmptySkillHeaders(item.Items);
+    }
+
+    private static bool IsLanguage(CharacterNode skill)
+    {
+        return skill.Field("skillcategory") == "Language" || skill.Field("type") == "Language";
+    }
+
+    private static bool IsNativeLanguage(CharacterNode skill)
+    {
+        return skill.Field("isnativelanguage") == "True";
+    }
+
+    private static int NativeLanguageLimit(CharacterFile character)
+    {
+        foreach (CharacterNode quality in character.Qualities)
+        {
+            if (quality.Field("name") == "Bilingual")
+                return 2;
+        }
+        return 1;
+    }
+
+    private static bool NativeLanguageRoom(CharacterFile character, CharacterNode skill)
+    {
+        int count = 0;
+        foreach (CharacterNode other in character.KnowledgeSkills)
+        {
+            if (skill != null && other.Element == skill.Element)
+                continue;
+            if (IsNativeLanguage(other))
+                count++;
+        }
+        return count < NativeLanguageLimit(character);
+    }
+
+    private static void MakeNative(CharacterNode skill, Action<int> spendKarma, Action<int> spendBase)
+    {
+        int basePoints = Count(skill.Field("base"));
+        int karma = Count(skill.Field("karma"));
+        int specs = PaidSpecs(skill);
+        if (spendKarma != null)
+            spendKarma(-SkillKarmaCost(basePoints, basePoints + karma, 1, 1));
+        if (spendBase != null)
+            spendBase(-basePoints);
+        if (skill.Field("buywithkarma") == "True")
+        {
+            if (spendKarma != null)
+                spendKarma(-7 * specs);
+        }
+        else if (spendBase != null)
+            spendBase(-specs);
+        List<CharacterNode> existing = new List<CharacterNode>();
+        foreach (CharacterNode spec in skill.Children("specs", "spec"))
+            existing.Add(spec);
+        foreach (CharacterNode spec in existing)
+        {
+            if (spec.Element.Parent != null)
+                spec.Element.Remove();
+        }
+        skill.SetField("base", "0");
+        skill.SetField("karma", "0");
+        skill.SetField("buywithkarma", "False");
+        skill.SetField("isnativelanguage", "True");
+    }
+
+    private static SkillVisual CopySkillVisual(SkillVisual item)
+    {
+        return new SkillVisual
+        {
+            Kind = item.Kind,
+            Text = item.Text,
+            Skill = item.Skill,
+            Career = item.Career,
+            Editable = item.Editable,
+            CanRemove = item.CanRemove,
+            Created = item.Created,
+            Improve = item.Improve,
+            Newly = item.Newly,
+            Categories = item.Categories,
+            SpendKarma = item.SpendKarma,
+            SpendBase = item.SpendBase,
+            SpendMemberBase = item.SpendMemberBase,
+            Group = item.Group,
+            Character = item.Character,
+            Items = item.Items
+        };
+    }
+
+    private void RefreshKnowledgeLanguages()
+    {
+        ListBox list = this.FindControl<ListBox>("KnowledgeList");
+        if (list == null)
+            return;
+        RefreshKnowledge(list.ItemsSource as AvaloniaList<SkillVisual>);
+    }
+
+    private static void RefreshKnowledge(AvaloniaList<SkillVisual> items)
+    {
+        if (items == null)
+            return;
+        for (int i = 0; i < items.Count; i++)
+        {
+            SkillVisual item = items[i];
+            if (item.Kind == SkillVisualKind.Header || item.Kind == SkillVisualKind.Columns || item.Kind == SkillVisualKind.Group)
+                continue;
+            if (item.Skill == null)
+                continue;
+            items[i] = CopySkillVisual(item);
+        }
+    }
+
+    private void AddNativeBox(StackPanel block, SkillVisual item)
+    {
+        CharacterNode skill = item.Skill;
+        bool native = IsNativeLanguage(skill);
+        CheckBox box = new CheckBox
+        {
+            Content = "Native",
+            IsChecked = native,
+            IsEnabled = item.Character == null || native || NativeLanguageRoom(item.Character, skill),
+            Margin = new Thickness(0, 0, 0, 4)
+        };
+        bool updating = false;
+        box.IsCheckedChanged += (_, __) =>
+        {
+            if (updating)
+                return;
+            bool on = box.IsChecked == true;
+            if (on == IsNativeLanguage(skill))
+                return;
+            if (on && item.Character != null && !NativeLanguageRoom(item.Character, skill))
+            {
+                updating = true;
+                box.IsChecked = false;
+                updating = false;
+                return;
+            }
+            if (on)
+                MakeNative(skill, item.SpendKarma, item.SpendBase);
+            else
+                skill.SetField("isnativelanguage", "False");
+            RefreshKnowledge(item.Items);
+        };
+        block.Children.Add(box);
+    }
+
+    private async Task<bool?> AskNative(string name)
+    {
+        Window dialog = new Window
+        {
+            Title = "Native Language",
+            Width = 420,
+            Height = 180,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            CanResize = false
+        };
+        Button yes = new Button { Content = "Yes", MinWidth = 72 };
+        Button no = new Button { Content = "No", MinWidth = 72 };
+        Button cancel = new Button { Content = "Cancel", MinWidth = 72 };
+        yes.Click += (_, __) => dialog.Close(true);
+        no.Click += (_, __) => dialog.Close(false);
+        cancel.Click += (_, __) => dialog.Close(null);
+        StackPanel buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(no);
+        buttons.Children.Add(yes);
+        StackPanel panel = new StackPanel { Margin = new Thickness(12), Spacing = 12 };
+        panel.Children.Add(new TextBlock { Text = "Set " + name + " as a native language?", TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(buttons);
+        dialog.Content = panel;
+        object result = await dialog.ShowDialog<object>(this);
+        if (result is bool answer)
+            return answer;
+        return null;
     }
 
     private static void PlaceSkillRow(AvaloniaList<SkillVisual> items, SkillVisual row, string category)
@@ -1813,8 +2023,7 @@ public partial class CharacterWindow : Window
     private static Control PointHeader(bool wideRatings = false)
     {
         Grid grid = PointGrid("Name", "Limits", "Base", "Karma", "Total");
-        if (wideRatings)
-            grid.ColumnDefinitions = ColumnDefinitions.Parse("2*,90,120,120,40");
+        grid.ColumnDefinitions = ColumnDefinitions.Parse(wideRatings ? "2*,90,120,120,40" : "2*,90,80,80,88");
         return grid;
     }
 
@@ -2049,7 +2258,7 @@ public partial class CharacterWindow : Window
         return string.Empty;
     }
 
-    private static Control PointRow(string label, string limits, CharacterNode node, int cap, bool hasTotal, Func<int, int, int> karmaCost, Action<int> spendKarma, Action<int> spendBase, GroupRanks group = null, Action changed = null, Action<Control> remove = null, Func<int> capOf = null, List<Action> refreshRows = null)
+    private static Control PointRow(string label, string limits, CharacterNode node, int cap, bool hasTotal, Func<int, int, int> karmaCost, Action<int> spendKarma, Action<int> spendBase, GroupRanks group = null, Action changed = null, Action<Control> remove = null, Func<int> capOf = null, List<Action> refreshRows = null, bool frozen = false)
     {
         int basePoints = Count(node.Field("base"));
         int karma = Count(node.Field("karma"));
@@ -2082,7 +2291,8 @@ public partial class CharacterWindow : Window
                 int shownBase = GroupBase() > 0 ? GroupBase() : basePoints;
                 int shownKarma = karma + GroupKarma();
                 int limit = Limit();
-                baseBox.IsEnabled = group == null || group.Base <= 0;
+                baseBox.IsEnabled = !frozen && (group == null || group.Base <= 0);
+                karmaBox.IsEnabled = !frozen;
                 baseBox.Maximum = Math.Max(shownBase, GroupBase() > 0 ? shownBase : Math.Max(limit - GroupKarma() - karma, basePoints));
                 karmaBox.Maximum = Math.Max(shownKarma, Math.Max(limit - shownBase, 0));
                 baseBox.Value = shownBase;
@@ -2091,7 +2301,12 @@ public partial class CharacterWindow : Window
                     baseNumber.Text = shownBase.ToString();
                 if (karmaNumber != null)
                     karmaNumber.Text = shownKarma.ToString();
-                totalLabel.Text = (hasTotal ? total : shownBase + shownKarma).ToString();
+                if (frozen)
+                    totalLabel.Text = "N";
+                else if (hasTotal)
+                    totalLabel.Text = AttributeRatingText(node, Count(node.Field("metatypemin")) + basePoints + karma);
+                else
+                    totalLabel.Text = (shownBase + shownKarma).ToString();
             }
             finally
             {
@@ -2101,7 +2316,7 @@ public partial class CharacterWindow : Window
         }
         void Apply()
         {
-            if (updating)
+            if (frozen || updating)
                 return;
             updating = true;
             try
@@ -2158,6 +2373,8 @@ public partial class CharacterWindow : Window
             Paint();
         }
         Grid grid = PointGrid(label, limits, null, null, null);
+        if (hasTotal)
+            grid.ColumnDefinitions = ColumnDefinitions.Parse("2*,90,80,80,88");
         if (baseNumber != null)
         {
             AddCell(grid, RatingReadout(baseNumber, baseBox), 2);
@@ -2243,9 +2460,21 @@ public partial class CharacterWindow : Window
         return specs.Length == 0 ? name : name + " (" + specs + ")";
     }
 
+    private static string AttributeRatingText(CharacterNode attribute, int natural)
+    {
+        string augmented = attribute.Field("totalvalue");
+        if (augmented.Length == 0)
+            return natural.ToString();
+        decimal augmentedValue = DecimalOf(augmented);
+        if (augmentedValue == natural)
+            return natural.ToString();
+        return natural + " (" + PointText(augmentedValue) + ")";
+    }
+
     private static string AttributeLine(CharacterNode attribute)
     {
-        return AttributeName(attribute.Field("name")) + "  " + attribute.Field("metatypemin") + "/" + attribute.Field("metatypemax") + "  " + attribute.Field("base") + "  " + attribute.Field("totalvalue");
+        int natural = Count(attribute.Field("metatypemin")) + Count(attribute.Field("base")) + Count(attribute.Field("karma"));
+        return AttributeName(attribute.Field("name")) + "  " + attribute.Field("metatypemin") + "/" + attribute.Field("metatypemax") + "  " + attribute.Field("base") + "  " + AttributeRatingText(attribute, natural);
     }
 
     private static string EssenceLine(CharacterFile character, CharacterNode attribute)
@@ -2526,6 +2755,8 @@ public partial class CharacterWindow : Window
                 break;
             }
         }
+        if (IsNativeLanguage(skill))
+            return SkillName(skill) + "  N";
         int shownBase = groupBase > 0 ? groupBase : Count(skill.Field("base"));
         int shownKarma = Count(skill.Field("karma")) + groupKarma;
         return SkillName(skill) + "  " + shownBase + " / " + shownKarma;
@@ -6937,6 +7168,8 @@ public partial class CharacterWindow : Window
                         return;
                     SetQualityLevel(character, captured, next, spendKarma);
                     BindQualities(list, character);
+                    if (captured.Field("name") == "Bilingual")
+                        RefreshKnowledgeLanguages();
                 };
                 AddCell(grid, level, column);
                 column++;
@@ -6961,6 +7194,8 @@ public partial class CharacterWindow : Window
                             spendKarma(-cost);
                     }
                     BindQualities(list, character);
+                    if (captured.Field("name") == "Bilingual")
+                        RefreshKnowledgeLanguages();
                 };
                 AddCell(grid, remove, column);
             }
@@ -6986,6 +7221,8 @@ public partial class CharacterWindow : Window
             if (chosen.Contribute)
                 spendKarma(chosen.Karma);
             BindQualities(list, character);
+            if (chosen.Name == "Bilingual")
+                RefreshKnowledgeLanguages();
         };
     }
 
