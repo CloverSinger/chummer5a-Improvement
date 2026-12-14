@@ -1294,6 +1294,50 @@ public partial class CharacterWindow : Window
         return true;
     }
 
+    private static bool IsPhysicalOrMental(string name)
+    {
+        switch (name.ToUpperInvariant())
+        {
+            case "AGI":
+            case "BOD":
+            case "CHA":
+            case "INT":
+            case "LOG":
+            case "REA":
+            case "STR":
+            case "WIL":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static bool AtMetatypeMaximum(CharacterNode attribute)
+    {
+        int maximum = Count(attribute.Field("metatypemax"));
+        if (maximum <= 0)
+            return false;
+        int value = Count(attribute.Field("metatypemin")) + Count(attribute.Field("base")) + Count(attribute.Field("karma"));
+        return value >= maximum;
+    }
+
+    private static int AttributePointCap(CharacterFile character, CharacterNode attribute, int fullCap)
+    {
+        if (character.Created || !IsPhysicalOrMental(attribute.Field("name")))
+            return fullCap;
+        if (AtMetatypeMaximum(attribute))
+            return fullCap;
+        string name = attribute.Field("name");
+        foreach (CharacterNode other in character.Attributes)
+        {
+            if (other.Field("name") == name || !IsPhysicalOrMental(other.Field("name")))
+                continue;
+            if (AtMetatypeMaximum(other))
+                return Math.Max(fullCap - 1, 0);
+        }
+        return fullCap;
+    }
+
     private void ShowAttributeEditor(CharacterFile character, Action<int> spendKarma, Action<bool, int> spendAttributePoints, Action refreshKnowledge)
     {
         this.FindControl<ListBox>("AttributeList").IsVisible = false;
@@ -1301,6 +1345,7 @@ public partial class CharacterWindow : Window
         StackPanel rows = this.FindControl<StackPanel>("AttributeRows");
         rows.Children.Clear();
         rows.Children.Add(PointHeader());
+        List<Action> refreshRows = new List<Action>();
         foreach (CharacterNode attribute in OrderedAttributes(character))
         {
             int min = Count(attribute.Field("metatypemin"));
@@ -1316,11 +1361,13 @@ public partial class CharacterWindow : Window
             else if (abbrev == "RES")
                 max += Count(character.SubmersionGrade);
             bool special = IsSpecial(abbrev);
+            int fullCap = Math.Max(max - min, 0);
+            CharacterNode captured = attribute;
             rows.Children.Add(PointRow(
                 AttributeName(attribute.Field("name")),
                 min + " / " + max,
                 attribute,
-                Math.Max(max - min, 0),
+                fullCap,
                 true,
                 (spentBase, spentKarma) => AttributeKarmaCost(min + spentBase, spentKarma),
                 spendKarma,
@@ -1328,6 +1375,10 @@ public partial class CharacterWindow : Window
                 null,
                 () =>
                 {
+                    Action[] copy = new Action[refreshRows.Count];
+                    refreshRows.CopyTo(copy);
+                    foreach (Action refresh in copy)
+                        refresh();
                     RefreshLimits(character);
                     if (abbrev == "INT" || abbrev == "LOG")
                         refreshKnowledge();
@@ -1335,7 +1386,10 @@ public partial class CharacterWindow : Window
                         ShowMagicPages(character);
                     if (abbrev == "CHA")
                         AdjustContactKarma(character, spendKarma);
-                }));
+                },
+                null,
+                () => AttributePointCap(character, captured, fullCap),
+                refreshRows));
         }
     }
 
@@ -1995,7 +2049,7 @@ public partial class CharacterWindow : Window
         return string.Empty;
     }
 
-    private static Control PointRow(string label, string limits, CharacterNode node, int cap, bool hasTotal, Func<int, int, int> karmaCost, Action<int> spendKarma, Action<int> spendBase, GroupRanks group = null, Action changed = null, Action<Control> remove = null)
+    private static Control PointRow(string label, string limits, CharacterNode node, int cap, bool hasTotal, Func<int, int, int> karmaCost, Action<int> spendKarma, Action<int> spendBase, GroupRanks group = null, Action changed = null, Action<Control> remove = null, Func<int> capOf = null, List<Action> refreshRows = null)
     {
         int basePoints = Count(node.Field("base"));
         int karma = Count(node.Field("karma"));
@@ -2010,8 +2064,12 @@ public partial class CharacterWindow : Window
             return group == null ? 0 : group.Karma;
         }
         TextBlock totalLabel = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
-        NumericUpDown baseBox = Spinner(basePoints, Math.Max(cap, basePoints));
-        NumericUpDown karmaBox = Spinner(karma, Math.Max(cap, karma));
+        int Limit()
+        {
+            return capOf != null ? capOf() : cap;
+        }
+        NumericUpDown baseBox = Spinner(basePoints, Math.Max(Limit(), basePoints));
+        NumericUpDown karmaBox = Spinner(karma, Math.Max(Limit(), karma));
         TextBlock baseNumber = hasTotal ? null : new TextBlock { FontWeight = FontWeight.Bold, MinWidth = 20, VerticalAlignment = VerticalAlignment.Center };
         TextBlock karmaNumber = hasTotal ? null : new TextBlock { FontWeight = FontWeight.Bold, MinWidth = 20, VerticalAlignment = VerticalAlignment.Center };
         bool updating = false;
@@ -2023,9 +2081,10 @@ public partial class CharacterWindow : Window
             {
                 int shownBase = GroupBase() > 0 ? GroupBase() : basePoints;
                 int shownKarma = karma + GroupKarma();
+                int limit = Limit();
                 baseBox.IsEnabled = group == null || group.Base <= 0;
-                baseBox.Maximum = Math.Max(shownBase, GroupBase() > 0 ? shownBase : Math.Max(cap - GroupKarma() - karma, basePoints));
-                karmaBox.Maximum = Math.Max(shownKarma, Math.Max(cap - shownBase, 0));
+                baseBox.Maximum = Math.Max(shownBase, GroupBase() > 0 ? shownBase : Math.Max(limit - GroupKarma() - karma, basePoints));
+                karmaBox.Maximum = Math.Max(shownKarma, Math.Max(limit - shownBase, 0));
                 baseBox.Value = shownBase;
                 karmaBox.Value = shownKarma;
                 if (baseNumber != null)
@@ -2053,7 +2112,12 @@ public partial class CharacterWindow : Window
                     newKarma = 0;
                 int shown = (GroupBase() > 0 ? GroupBase() : newBase) + newKarma + GroupKarma();
                 int previous = (GroupBase() > 0 ? GroupBase() : basePoints) + karma + GroupKarma();
-                if (shown > cap && shown > previous)
+                if (shown > Limit() && shown > previous)
+                {
+                    Paint();
+                    return;
+                }
+                if (newBase == basePoints && newKarma == karma)
                 {
                     Paint();
                     return;
@@ -2122,6 +2186,11 @@ public partial class CharacterWindow : Window
         {
             group.Refresh.Add(Refresh);
             grid.DetachedFromVisualTree += (_, __) => group.Refresh.Remove(Refresh);
+        }
+        if (refreshRows != null)
+        {
+            refreshRows.Add(Refresh);
+            grid.DetachedFromVisualTree += (_, __) => refreshRows.Remove(Refresh);
         }
         Refresh();
         return grid;
