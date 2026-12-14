@@ -8104,7 +8104,7 @@ public partial class CharacterWindow : Window
             if (weapon)
             {
                 foreach (CharacterNode accessory in captured.Children("accessories", "accessory"))
-                    text.Children.Add(AccessoryLine(character, captured, accessory, list, refresh));
+                    text.Children.Add(AccessoryLine(character, captured, accessory, list, refresh, PurchaseKind.Weapon));
                 string underbarrel = UnderbarrelText(captured);
                 if (underbarrel.Length > 0)
                     text.Children.Add(new TextBlock { Text = underbarrel, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
@@ -8172,7 +8172,7 @@ public partial class CharacterWindow : Window
             else if (accessoryButton)
             {
                 Button addAccessory = new Button { Content = "Accessory", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
-                addAccessory.Click += async (_, __) => await PickWeaponAccessory(character, captured, list, refresh);
+                addAccessory.Click += async (_, __) => await PickWeaponAccessory(character, captured, list, refresh, PurchaseKind.Weapon);
                 AddCell(grid, addAccessory, 1);
                 removeColumn = 2;
             }
@@ -8862,7 +8862,7 @@ public partial class CharacterWindow : Window
         return text.ToString();
     }
 
-    private static Control AccessoryLine(CharacterFile character, CharacterNode weapon, CharacterNode accessory, ListBox list, Action refresh)
+    private static Control AccessoryLine(CharacterFile character, CharacterNode weapon, CharacterNode accessory, ListBox list, Action refresh, PurchaseKind kind)
     {
         bool included = accessory.Field("included") == "True";
         string label = AccessoryLabel(accessory);
@@ -8878,7 +8878,7 @@ public partial class CharacterWindow : Window
             if (captured.Element.Parent != null)
                 captured.Element.Remove();
             SpendNuyen(character, nuyen, refresh);
-            BindPurchases(list, character, PurchaseKind.Weapon);
+            BindPurchases(list, character, kind);
         };
         AddCell(row, remove, 1);
         return row;
@@ -8910,7 +8910,7 @@ public partial class CharacterWindow : Window
         return text.ToString();
     }
 
-    private async Task PickWeaponAccessory(CharacterFile character, CharacterNode weapon, ListBox list, Action refresh)
+    private async Task PickWeaponAccessory(CharacterFile character, CharacterNode weapon, ListBox list, Action refresh, PurchaseKind kind)
     {
         LoadPurchases();
         if (!WeaponAllowsAccessories(weapon))
@@ -8992,7 +8992,7 @@ public partial class CharacterWindow : Window
         if (added == null)
             return;
         SpendNuyen(character, -AccessoryPrice(weapon, added), refresh);
-        BindPurchases(list, character, PurchaseKind.Weapon);
+        BindPurchases(list, character, kind);
     }
 
     private async Task<string> ChooseMount(string title, string options, List<string> free)
@@ -9582,26 +9582,40 @@ public partial class CharacterWindow : Window
         return body;
     }
 
-    private static Control MountWeaponLine(CharacterFile character, CharacterNode weapon, ListBox list, Action refresh)
+    private Control MountWeaponLine(CharacterFile character, CharacterNode weapon, ListBox list, Action refresh)
     {
         bool included = weapon.Field("included") == "True";
-        string name = weapon.Field("name");
-        if (included)
-            return new TextBlock { Text = "    " + name, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(16, 2, 0, 0) };
-        Grid row = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,72"), Margin = new Thickness(16, 2, 0, 0) };
-        AddCell(row, new TextBlock { Text = name, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center }, 0);
-        Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
-        CharacterNode captured = weapon;
-        remove.Click += (_, __) =>
+        bool accessories = WeaponAllowsAccessories(weapon);
+        StackPanel body = new StackPanel { Margin = new Thickness(16, 2, 0, 0) };
+        Grid head = new Grid { ColumnDefinitions = ColumnDefinitions.Parse(included ? accessories ? "*,Auto" : "*" : accessories ? "*,Auto,72" : "*,72") };
+        AddCell(head, new TextBlock { Text = weapon.Field("name"), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center }, 0);
+        int column = 1;
+        if (accessories)
         {
-            decimal nuyen = captured.Field("included") == "True" ? 0 : PurchasePrice(PurchaseKind.Weapon, captured);
-            if (captured.Element.Parent != null)
-                captured.Element.Remove();
-            SpendNuyen(character, nuyen, refresh);
-            BindPurchases(list, character, PurchaseKind.Vehicle);
-        };
-        AddCell(row, remove, 1);
-        return row;
+            Button addAccessory = new Button { Content = "Accessory", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+            CharacterNode capturedWeapon = weapon;
+            addAccessory.Click += async (_, __) => await PickWeaponAccessory(character, capturedWeapon, list, refresh, PurchaseKind.Vehicle);
+            AddCell(head, addAccessory, column);
+            column++;
+        }
+        if (!included)
+        {
+            Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
+            CharacterNode captured = weapon;
+            remove.Click += (_, __) =>
+            {
+                decimal nuyen = PurchasePrice(PurchaseKind.Weapon, captured) + WeaponAccessoryRefund(captured);
+                if (captured.Element.Parent != null)
+                    captured.Element.Remove();
+                SpendNuyen(character, nuyen, refresh);
+                BindPurchases(list, character, PurchaseKind.Vehicle);
+            };
+            AddCell(head, remove, column);
+        }
+        body.Children.Add(head);
+        foreach (CharacterNode accessory in weapon.Children("accessories", "accessory"))
+            body.Children.Add(AccessoryLine(character, weapon, accessory, list, refresh, PurchaseKind.Vehicle));
+        return body;
     }
 
     private async Task PickMountWeapon(CharacterFile character, CharacterNode mount, ListBox list, Action refresh)
@@ -9636,6 +9650,9 @@ public partial class CharacterWindow : Window
         CharacterNode added = character.AddMountedWeapon(mount, selected.Id, selected.Name, selected.Category, selected.Type, selected.Damage, selected.Ap, selected.Mode, selected.Ammo, selected.Accuracy, selected.Reach, selected.Avail, choice.Cost, choice.Rating, selected.MaxRating, choice.Extra, selected.Source, selected.Page);
         if (added == null)
             return;
+        added.SetField("weaponslots", selected.Slots);
+        added.SetField("doubledcostweaponslots", selected.DoubleSlots);
+        added.SetField("allowaccessory", selected.AllowAccessory ? "True" : "False");
         SpendNuyen(character, -PurchasePrice(PurchaseKind.Weapon, added), refresh);
         BindPurchases(list, character, PurchaseKind.Vehicle);
     }
@@ -9775,9 +9792,9 @@ public partial class CharacterWindow : Window
         decimal total = 0;
         foreach (CharacterNode weapon in mount.Children("weapons", "weapon"))
         {
-            if (weapon.Field("included") == "True")
-                continue;
-            total += PurchasePrice(PurchaseKind.Weapon, weapon);
+            if (weapon.Field("included") != "True")
+                total += PurchasePrice(PurchaseKind.Weapon, weapon);
+            total += WeaponAccessoryRefund(weapon);
         }
         return total;
     }
