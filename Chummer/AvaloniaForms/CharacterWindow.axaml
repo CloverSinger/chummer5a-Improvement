@@ -240,7 +240,38 @@
         </ScrollViewer>
       </TabItem>
       <TabItem Header="Expenses">
-        <ListBox x:Name="ExpenseList"/>
+        <Grid ColumnDefinitions="*,*">
+          <DockPanel Grid.Column="0" Margin="0,0,8,0">
+            <TextBlock DockPanel.Dock="Top" Text="Karma" FontWeight="Bold" Margin="0,0,0,8"/>
+            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+              <Button x:Name="KarmaGained" Content="Karma Gained"/>
+              <Button x:Name="KarmaSpent" Content="Karma Spent"/>
+              <Button x:Name="KarmaEdit" Content="Edit Expense"/>
+            </StackPanel>
+            <Grid DockPanel.Dock="Top" ColumnDefinitions="168,96,*" Margin="0,0,0,4">
+              <TextBlock Text="Date" FontWeight="Bold"/>
+              <TextBlock Grid.Column="1" Text="Amount" FontWeight="Bold"/>
+              <TextBlock Grid.Column="2" Text="Reason" FontWeight="Bold"/>
+            </Grid>
+            <CheckBox x:Name="ShowFreeKarma" DockPanel.Dock="Bottom" Content="Show Free Entries" Margin="0,8,0,0"/>
+            <ListBox x:Name="KarmaExpenseList"/>
+          </DockPanel>
+          <DockPanel Grid.Column="1" Margin="8,0,0,0">
+            <TextBlock DockPanel.Dock="Top" Text="Nuyen" FontWeight="Bold" Margin="0,0,0,8"/>
+            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+              <Button x:Name="NuyenGained" Content="Nuyen Gained"/>
+              <Button x:Name="NuyenSpent" Content="Nuyen Spent"/>
+              <Button x:Name="NuyenEdit" Content="Edit Expense"/>
+            </StackPanel>
+            <Grid DockPanel.Dock="Top" ColumnDefinitions="168,96,*" Margin="0,0,0,4">
+              <TextBlock Text="Date" FontWeight="Bold"/>
+              <TextBlock Grid.Column="1" Text="Amount" FontWeight="Bold"/>
+              <TextBlock Grid.Column="2" Text="Reason" FontWeight="Bold"/>
+            </Grid>
+            <CheckBox x:Name="ShowFreeNuyen" DockPanel.Dock="Bottom" Content="Show Free Entries" Margin="0,8,0,0"/>
+            <ListBox x:Name="NuyenExpenseList"/>
+          </DockPanel>
+        </Grid>
       </TabItem>
       <TabItem Header="Calendar">
         <ListBox x:Name="CalendarList"/>

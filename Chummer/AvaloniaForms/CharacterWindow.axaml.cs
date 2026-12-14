@@ -8,6 +8,7 @@ using Avalonia;
 using Avalonia.Collections;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml;
 using Avalonia.Media;
@@ -350,11 +351,7 @@ public partial class CharacterWindow : Window
         ShowContacts(character, SpendKarma);
 
         ShowCharacterInfo(character, RefreshIdentity, RefreshFooter);
-
-        List<string> expenses = new List<string>();
-        foreach (CharacterNode expense in character.Expenses)
-            expenses.Add(expense.Field("date") + "  " + expense.Field("amount") + "  " + expense.Field("type") + "  " + expense.Field("reason"));
-        List(this, "ExpenseList").ItemsSource = expenses;
+        ShowExpenses(character, SpendKarma, RefreshFooter);
 
         List<string> weeks = new List<string>();
         foreach (CharacterNode week in character.Calendar)
@@ -440,6 +437,315 @@ public partial class CharacterWindow : Window
                 clean.Append(c);
         }
         return clean.ToString();
+    }
+
+    private const decimal ExpenseRate = 2000m;
+
+    private sealed class ExpenseRow
+    {
+        public CharacterNode Entry;
+    }
+
+    private sealed class ExpenseDraft
+    {
+        public decimal Amount;
+        public string Reason = string.Empty;
+        public string DateText = string.Empty;
+        public DateTime Date;
+        public bool Refund;
+        public bool ForceCareerVisible;
+        public bool Exchange;
+    }
+
+    private void ShowExpenses(CharacterFile character, Action<int> spendKarma, Action refreshFooter)
+    {
+        ListBox karmaList = this.FindControl<ListBox>("KarmaExpenseList");
+        ListBox nuyenList = this.FindControl<ListBox>("NuyenExpenseList");
+        CheckBox freeKarma = this.FindControl<CheckBox>("ShowFreeKarma");
+        CheckBox freeNuyen = this.FindControl<CheckBox>("ShowFreeNuyen");
+        karmaList.ItemTemplate = ExpenseTemplate();
+        nuyenList.ItemTemplate = ExpenseTemplate();
+        void BindKarma()
+        {
+            BindExpenses(karmaList, character, false, freeKarma.IsChecked == true);
+        }
+        void BindNuyen()
+        {
+            BindExpenses(nuyenList, character, true, freeNuyen.IsChecked == true);
+        }
+        freeKarma.IsCheckedChanged += (_, __) => BindKarma();
+        freeNuyen.IsCheckedChanged += (_, __) => BindNuyen();
+        this.FindControl<Button>("KarmaGained").Click += async (_, __) => await AddExpense(false, false);
+        this.FindControl<Button>("KarmaSpent").Click += async (_, __) => await AddExpense(false, true);
+        this.FindControl<Button>("NuyenGained").Click += async (_, __) => await AddExpense(true, false);
+        this.FindControl<Button>("NuyenSpent").Click += async (_, __) => await AddExpense(true, true);
+        this.FindControl<Button>("KarmaEdit").Click += async (_, __) => await EditExpense(karmaList, false);
+        this.FindControl<Button>("NuyenEdit").Click += async (_, __) => await EditExpense(nuyenList, true);
+        karmaList.DoubleTapped += async (_, __) => await EditExpense(karmaList, false);
+        nuyenList.DoubleTapped += async (_, __) => await EditExpense(nuyenList, true);
+        BindKarma();
+        BindNuyen();
+
+        async Task AddExpense(bool nuyen, bool spent)
+        {
+            string exchange = nuyen
+                ? (spent ? "Working for the People" : "Working for the Man")
+                : (spent ? "Working for the Man" : "Working for the People");
+            ExpenseDraft draft = await AskExpense(nuyen ? "Nuyen Change" : "Karma Change", nuyen ? "Nuyen Amount" : "Karma Amount", nuyen, false, 1, "Mission Reward", DateTime.Now.ToString("s", System.Globalization.CultureInfo.InvariantCulture), false, true, exchange);
+            if (draft == null)
+                return;
+            decimal signed = spent ? -draft.Amount : draft.Amount;
+            character.AddExpense(draft.Date, signed, draft.Reason, nuyen, draft.Refund, draft.ForceCareerVisible, nuyen ? "ImproveAttribute" : (spent ? "ManualSubtract" : "ManualAdd"), nuyen ? (spent ? "ManualSubtract" : "ManualAdd") : "AddCyberware");
+            ApplyExpense(nuyen, signed);
+            if (draft.Exchange)
+            {
+                if (nuyen)
+                {
+                    decimal karma = decimal.Truncate(draft.Amount / ExpenseRate);
+                    decimal karmaSigned = spent ? karma : -karma;
+                    character.AddExpense(draft.Date, karmaSigned, draft.Reason, false, draft.Refund, draft.ForceCareerVisible, "ManualSubtract", "AddCyberware");
+                    ApplyExpense(false, karmaSigned);
+                }
+                else
+                {
+                    decimal nuyenSigned = spent ? draft.Amount * ExpenseRate : -draft.Amount * ExpenseRate;
+                    character.AddExpense(draft.Date, nuyenSigned, draft.Reason, true, draft.Refund, draft.ForceCareerVisible, "ImproveAttribute", "ManualSubtract");
+                    ApplyExpense(true, nuyenSigned);
+                }
+            }
+            BindKarma();
+            BindNuyen();
+        }
+
+        async Task EditExpense(ListBox list, bool nuyen)
+        {
+            ExpenseRow row = list.SelectedItem as ExpenseRow;
+            if (row == null || row.Entry == null)
+                return;
+            CharacterNode entry = row.Entry;
+            bool manual = ExpenseManual(entry);
+            decimal current = DecimalOf(entry.Field("amount"));
+            ExpenseDraft draft = await AskExpense(nuyen ? "Nuyen Change" : "Karma Change", nuyen ? "Nuyen Amount" : "Karma Amount", nuyen, true, current, entry.Field("reason"), entry.Field("date"), entry.Field("refund") == "True", manual, string.Empty);
+            if (draft == null)
+                return;
+            if (manual && draft.Amount != current)
+            {
+                entry.SetField("amount", PointText(draft.Amount));
+                ApplyExpense(nuyen, draft.Amount - current);
+            }
+            string reason = draft.Reason ?? string.Empty;
+            if (reason != entry.Field("reason"))
+                entry.SetField("reason", reason);
+            string storedDate = entry.Field("date");
+            DateTime parsedDate;
+            if ((draft.DateText ?? string.Empty) != storedDate && TryExpenseDate(draft.DateText, out parsedDate))
+                entry.SetField("date", parsedDate.ToString("s", System.Globalization.CultureInfo.InvariantCulture));
+            if (nuyen)
+                BindNuyen();
+            else
+                BindKarma();
+        }
+
+        void ApplyExpense(bool nuyen, decimal signed)
+        {
+            if (signed == 0)
+                return;
+            if (nuyen)
+                SpendNuyen(character, signed, refreshFooter);
+            else
+                spendKarma(-(int)decimal.Truncate(signed));
+        }
+    }
+
+    private static FuncDataTemplate<ExpenseRow> ExpenseTemplate()
+    {
+        return new FuncDataTemplate<ExpenseRow>((item, _) =>
+        {
+            if (item == null || item.Entry == null)
+                return new Panel();
+            Grid grid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("168,96,*") };
+            AddCell(grid, new TextBlock { Text = ExpenseDateText(item.Entry), VerticalAlignment = VerticalAlignment.Center }, 0);
+            AddCell(grid, new TextBlock { Text = ExpenseAmountText(item.Entry), VerticalAlignment = VerticalAlignment.Center }, 1);
+            AddCell(grid, new TextBlock { Text = item.Entry.Field("reason"), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center }, 2);
+            return grid;
+        });
+    }
+
+    private static void BindExpenses(ListBox list, CharacterFile character, bool nuyen, bool showFree)
+    {
+        List<CharacterNode> entries = new List<CharacterNode>();
+        foreach (CharacterNode expense in character.Expenses)
+        {
+            bool entryNuyen = string.Equals(expense.Field("type"), "Nuyen", StringComparison.OrdinalIgnoreCase);
+            if (entryNuyen != nuyen)
+                continue;
+            if (!showFree && DecimalOf(expense.Field("amount")) == 0)
+                continue;
+            entries.Add(expense);
+        }
+        List<int> order = new List<int>();
+        for (int i = 0; i < entries.Count; i++)
+            order.Add(i);
+        order.Sort((left, right) =>
+        {
+            int compared = ExpenseWhen(entries[left]).CompareTo(ExpenseWhen(entries[right]));
+            return compared != 0 ? compared : left.CompareTo(right);
+        });
+        AvaloniaList<ExpenseRow> items = new AvaloniaList<ExpenseRow>();
+        foreach (int index in order)
+            items.Add(new ExpenseRow { Entry = entries[index] });
+        list.ItemsSource = items;
+    }
+
+    private static bool ExpenseManual(CharacterNode expense)
+    {
+        XElement undo = expense.Element == null ? null : expense.Element.Element("undo");
+        if (undo == null)
+            return false;
+        string karma = undo.Element("karmatype") == null ? string.Empty : undo.Element("karmatype").Value;
+        string nuyen = undo.Element("nuyentype") == null ? string.Empty : undo.Element("nuyentype").Value;
+        if (expense.Field("type") == "Nuyen")
+            return nuyen == "ManualAdd" || nuyen == "ManualSubtract";
+        return karma == "ManualAdd" || karma == "ManualSubtract";
+    }
+
+    private static DateTime ExpenseWhen(CharacterNode expense)
+    {
+        DateTime date;
+        if (DateTime.TryParseExact(expense.Field("date"), "s", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out date))
+            return date;
+        if (DateTime.TryParse(expense.Field("date"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out date))
+            return date;
+        return DateTime.MinValue;
+    }
+
+    private static string ExpenseDateText(CharacterNode expense)
+    {
+        DateTime date = ExpenseWhen(expense);
+        if (date == DateTime.MinValue)
+            return expense.Field("date");
+        return date.ToString("g");
+    }
+
+    private static string ExpenseAmountText(CharacterNode expense)
+    {
+        return DecimalOf(expense.Field("amount")).ToString("#,0.##", System.Globalization.CultureInfo.CurrentCulture);
+    }
+
+    private async Task<ExpenseDraft> AskExpense(string title, string amountLabel, bool nuyen, bool edit, decimal start, string reason, string dateText, bool refund, bool amountEnabled, string exchangeLabel)
+    {
+        Window dialog = new Window
+        {
+            Title = title,
+            Width = 480,
+            Height = edit ? 380 : 520,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            CanResize = false
+        };
+        TextBlock amountText = new TextBlock { Text = PointText(start), FontWeight = FontWeight.Bold, VerticalAlignment = VerticalAlignment.Center, MinWidth = 36 };
+        NumericUpDown amount = new NumericUpDown
+        {
+            Minimum = edit ? Math.Min(-9999999, start) : 1,
+            Maximum = edit ? Math.Max(9999999, start) : 9999999,
+            Value = start,
+            Increment = 1,
+            FormatString = nuyen ? "0.##" : "0",
+            MinWidth = 88,
+            IsEnabled = amountEnabled
+        };
+        amount.ValueChanged += (_, __) =>
+        {
+            if (amount.Value.HasValue)
+                amountText.Text = PointText(amount.Value.Value);
+        };
+        TextBlock percentText = new TextBlock { Text = "100", FontWeight = FontWeight.Bold, VerticalAlignment = VerticalAlignment.Center, MinWidth = 36 };
+        NumericUpDown percent = new NumericUpDown { Minimum = 0, Maximum = 1000, Value = 100, Increment = 1, FormatString = "0.##", MinWidth = 88 };
+        percent.ValueChanged += (_, __) =>
+        {
+            if (percent.Value.HasValue)
+                percentText.Text = PointText(percent.Value.Value);
+        };
+        TextBox when = new TextBox { Text = dateText };
+        TextBlock dateMissing = new TextBlock { Text = "Enter a date.", IsVisible = false };
+        TextBox description = new TextBox { Text = reason };
+        CheckBox refundBox = new CheckBox { Content = nuyen ? "Refund (does not count towards Total Career Nuyen)" : "Refund (does not count towards Total Career Karma)", IsChecked = refund, IsEnabled = !edit };
+        CheckBox exchange = new CheckBox { Content = exchangeLabel, IsVisible = !edit && exchangeLabel.Length > 0 };
+        CheckBox force = new CheckBox { Content = "Show in Career Karma/Nuyen", IsEnabled = false, IsVisible = !edit };
+        exchange.IsCheckedChanged += (_, __) =>
+        {
+            bool on = exchange.IsChecked == true;
+            if (on)
+                description.Text = exchangeLabel;
+            if (nuyen && on)
+            {
+                amount.Increment = ExpenseRate;
+                amount.Value = ExpenseRate;
+            }
+            else
+                amount.Increment = 1;
+            force.IsEnabled = on;
+            if (!on)
+                force.IsChecked = false;
+        };
+        Button ok = new Button { Content = edit ? "OK" : "Add", MinWidth = 72 };
+        Button cancel = new Button { Content = "Cancel", MinWidth = 72 };
+        ok.Click += (_, __) =>
+        {
+            DateTime parsed;
+            if (!((edit && (when.Text ?? string.Empty) == (dateText ?? string.Empty)) || TryExpenseDate(when.Text, out parsed)))
+            {
+                dateMissing.IsVisible = true;
+                return;
+            }
+            dialog.Close(true);
+        };
+        cancel.Click += (_, __) => dialog.Close(false);
+        StackPanel buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(ok);
+        StackPanel panel = new StackPanel { Margin = new Thickness(12), Spacing = 8 };
+        panel.Children.Add(ContactPrompt(amountLabel, amountText, amount));
+        if (nuyen && !edit)
+            panel.Children.Add(ContactPrompt("%", percentText, percent));
+        panel.Children.Add(new TextBlock { Text = "Date" });
+        panel.Children.Add(when);
+        panel.Children.Add(dateMissing);
+        panel.Children.Add(new TextBlock { Text = "Description" });
+        panel.Children.Add(description);
+        panel.Children.Add(refundBox);
+        panel.Children.Add(exchange);
+        panel.Children.Add(force);
+        panel.Children.Add(buttons);
+        dialog.Content = panel;
+        object result = await dialog.ShowDialog<object>(this);
+        if (!(result is bool accepted) || !accepted)
+            return null;
+        decimal value = amount.Value ?? start;
+        if (!edit && nuyen)
+            value = value * (percent.Value ?? 100) / 100m;
+        if (!nuyen && !edit)
+            value = decimal.Truncate(value);
+        DateTime chosen;
+        TryExpenseDate(when.Text, out chosen);
+        return new ExpenseDraft
+        {
+            Amount = value,
+            Reason = XmlText(description.Text),
+            DateText = when.Text ?? string.Empty,
+            Date = chosen,
+            Refund = refundBox.IsChecked == true,
+            ForceCareerVisible = force.IsChecked == true,
+            Exchange = exchange.IsChecked == true
+        };
+    }
+
+    private static bool TryExpenseDate(string text, out DateTime date)
+    {
+        if (DateTime.TryParseExact(text, "s", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out date))
+            return true;
+        if (DateTime.TryParse(text, System.Globalization.CultureInfo.CurrentCulture, System.Globalization.DateTimeStyles.None, out date))
+            return true;
+        return DateTime.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out date);
     }
 
     private static bool HasAny(IEnumerable<CharacterNode> nodes)

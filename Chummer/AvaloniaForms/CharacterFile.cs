@@ -491,6 +491,47 @@ public sealed class CharacterFile
         return new CharacterNode(contact);
     }
 
+    public CharacterNode AddExpense(DateTime date, decimal amount, string reason, bool nuyen, bool refund, bool forceCareerVisible, string karmaType, string nuyenType)
+    {
+        if (_character == null)
+            return null;
+        XElement container = _character.Element("expenses");
+        if (container == null)
+            _character.Add(container = new XElement("expenses"));
+        string written = date.ToString("s", System.Globalization.CultureInfo.InvariantCulture);
+        XElement expense = new XElement("expense",
+            new XElement("guid", Guid.NewGuid().ToString("D")),
+            new XElement("date", written),
+            new XElement("amount", PointText(amount)),
+            new XElement("reason", reason ?? string.Empty),
+            new XElement("type", nuyen ? "Nuyen" : "Karma"),
+            new XElement("refund", refund ? "True" : "False"),
+            new XElement("forcecareervisible", forceCareerVisible ? "True" : "False"),
+            new XElement("undo",
+                new XElement("karmatype", karmaType ?? string.Empty),
+                new XElement("nuyentype", nuyenType ?? string.Empty),
+                new XElement("objectid"),
+                new XElement("qty", "0"),
+                new XElement("extra")));
+        XElement before = null;
+        foreach (XElement existing in container.Elements("expense"))
+        {
+            DateTime existingDate;
+            if (!DateTime.TryParseExact(existing.Element("date")?.Value, "s", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out existingDate))
+                continue;
+            if (existingDate > date)
+            {
+                before = existing;
+                break;
+            }
+        }
+        if (before == null)
+            container.Add(expense);
+        else
+            before.AddBeforeSelf(expense);
+        return new CharacterNode(expense);
+    }
+
     public string NameOf(string guid)
     {
         if (_character == null || string.IsNullOrEmpty(guid))
