@@ -71,7 +71,10 @@
         </TabControl>
       </TabItem>
       <TabItem Header="Martial Arts">
-        <ListBox x:Name="MartialArtList"/>
+        <DockPanel>
+          <Button x:Name="AddMartialArt" DockPanel.Dock="Top" Content="Add Martial Art" HorizontalAlignment="Left" Margin="0,0,0,8"/>
+          <ListBox x:Name="MartialArtList"/>
+        </DockPanel>
       </TabItem>
       <TabItem Header="Spells, Spirits, Foci">
         <DockPanel>
@@ -95,8 +98,14 @@
           </TabControl>
         </DockPanel>
       </TabItem>
-      <TabItem Header="Powers">
-        <ListBox x:Name="PowerList"/>
+      <TabItem Header="Adept Powers">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Top" Spacing="8" Margin="0,0,0,8">
+            <TextBlock x:Name="PowerPoints"/>
+            <Button x:Name="AddPower" Content="Add Power" HorizontalAlignment="Left"/>
+          </StackPanel>
+          <ListBox x:Name="PowerList"/>
+        </DockPanel>
       </TabItem>
       <TabItem Header="Complex Forms">
         <ListBox x:Name="ComplexFormList"/>

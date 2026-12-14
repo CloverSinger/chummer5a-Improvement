@@ -306,14 +306,7 @@ public partial class CharacterWindow : Window
             UseSkillList("SkillGroupList", groupItems);
         }
 
-        List<string> martialArts = new List<string>();
-        foreach (CharacterNode art in character.MartialArts)
-        {
-            martialArts.Add(art.Field("name"));
-            foreach (CharacterNode technique in art.Children("martialarttechniques", "martialarttechnique"))
-                martialArts.Add("    " + technique.Field("name"));
-        }
-        List(this, "MartialArtList").ItemsSource = martialArts;
+        ShowMartialArts(character, SpendKarma);
 
         ShowSpells(character, SpendKarma);
         StringBuilder mentors = new StringBuilder();
@@ -338,7 +331,7 @@ public partial class CharacterWindow : Window
                 AddGear(foci, gear, "    ");
         }
         List(this, "FocusList").ItemsSource = foci;
-        List(this, "PowerList").ItemsSource = Lines(character.Powers, "extra", "rating");
+        ShowPowers(character);
         List(this, "ComplexFormList").ItemsSource = Lines(character.ComplexForms, "target", "duration", "fv");
         List(this, "CritterPowerList").ItemsSource = Lines(character.CritterPowers, "extra");
         RefreshLimits(character);
@@ -1571,6 +1564,7 @@ public partial class CharacterWindow : Window
         public string Tradition = string.Empty;
         public string SpiritForm = string.Empty;
         public int InitiateGrade;
+        public bool MagicEnabled;
     }
 
     private static List<CatalogItem> _metamagicCatalog;
@@ -1942,7 +1936,7 @@ public partial class CharacterWindow : Window
             {
                 parsed.Name = clause.Value == null ? string.Empty : clause.Value.Trim();
                 parsed.Extra = clause.Attribute("extra")?.Value ?? string.Empty;
-                if (parsed.Name.Length == 0)
+                if (parsed.Name.Length == 0 && clause.Name.LocalName != "magenabled")
                     continue;
             }
             requirement.Clauses.Add(parsed);
@@ -1952,7 +1946,12 @@ public partial class CharacterWindow : Window
 
     private static RequirementFacts RequirementFactsFor(CharacterFile character, bool magician, bool adept, HashSet<string> metamagics)
     {
-        RequirementFacts facts = new RequirementFacts { Metamagics = metamagics, InitiateGrade = Count(character.InitiateGrade) };
+        RequirementFacts facts = new RequirementFacts
+        {
+            Metamagics = metamagics,
+            InitiateGrade = Count(character.InitiateGrade),
+            MagicEnabled = magician || adept
+        };
         AddNames(facts.Arts, character.Arts);
         AddNames(facts.Spells, character.Spells);
         AddNames(facts.MartialArts, character.MartialArts);
@@ -2050,6 +2049,8 @@ public partial class CharacterWindow : Window
                 return facts.Powers.Contains(clause.Name);
             case "traditionspiritform":
                 return facts.SpiritForm == clause.Name;
+            case "magenabled":
+                return facts.MagicEnabled;
             default:
                 return false;
         }
@@ -2123,6 +2124,787 @@ public partial class CharacterWindow : Window
         panel.Children.Add(close);
         dialog.Content = panel;
         await dialog.ShowDialog<object>(this);
+    }
+
+    private sealed class MartialArtInfo
+    {
+        public string Id = string.Empty;
+        public string Name = string.Empty;
+        public string Source = string.Empty;
+        public string Page = string.Empty;
+        public int Cost = 7;
+        public bool IsQuality;
+        public bool AllTechniques;
+        public List<string> Techniques = new List<string>();
+        public List<RequirementGroup> Requirements = new List<RequirementGroup>();
+    }
+
+    private sealed class TechniqueInfo
+    {
+        public string Id = string.Empty;
+        public string Name = string.Empty;
+        public string Source = string.Empty;
+        public string Page = string.Empty;
+        public List<RequirementGroup> Requirements = new List<RequirementGroup>();
+    }
+
+    private sealed class MartialRow
+    {
+        public CharacterNode Art;
+        public CharacterNode Technique;
+    }
+
+    private static List<MartialArtInfo> _martialArts;
+    private static Dictionary<string, TechniqueInfo> _techniques;
+
+    private void ShowMartialArts(CharacterFile character, Action<int> spendKarma)
+    {
+        ListBox list = this.FindControl<ListBox>("MartialArtList");
+        list.ItemTemplate = new FuncDataTemplate<MartialRow>((item, _) =>
+        {
+            if (item == null)
+                return new Panel();
+            if (item.Technique != null)
+            {
+                Grid technique = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,72"), Margin = new Thickness(24, 0, 0, 0) };
+                AddCell(technique, new TextBlock { Text = item.Technique.Field("name"), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap }, 0);
+                Button removeTechnique = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
+                CharacterNode art = item.Art;
+                CharacterNode chosen = item.Technique;
+                removeTechnique.Click += (_, __) =>
+                {
+                    int total = 0;
+                    bool first = true;
+                    bool found = false;
+                    foreach (CharacterNode existing in art.Children("martialarttechniques", "martialarttechnique"))
+                    {
+                        total++;
+                        if (found)
+                            continue;
+                        if (existing.Element == chosen.Element)
+                            found = true;
+                        else
+                            first = false;
+                    }
+                    if (TechniqueKarma(character, art, total > 1, first) > 0)
+                        spendKarma(-5);
+                    if (chosen.Element.Parent != null)
+                        chosen.Element.Remove();
+                    BindMartialArts(list, character);
+                };
+                AddCell(technique, removeTechnique, 1);
+                return technique;
+            }
+            bool quality = item.Art.Field("isquality") == "True";
+            Grid grid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,120,72") };
+            AddCell(grid, new TextBlock { Text = item.Art.Field("name"), FontWeight = FontWeight.Bold, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap }, 0);
+            Button addTechnique = new Button { Content = "Add Technique", VerticalAlignment = VerticalAlignment.Center };
+            CharacterNode martialArt = item.Art;
+            addTechnique.Click += async (_, __) =>
+            {
+                if (!character.Created && TechniqueCount(character) >= 5)
+                {
+                    await Tell("Character creation allows five techniques.");
+                    return;
+                }
+                List<CatalogItem> choices = TechniquesFor(character, martialArt);
+                CatalogItem chosenTechnique = await AskCatalog("Technique", choices);
+                if (chosenTechnique == null)
+                    return;
+                int owned = 0;
+                foreach (CharacterNode existing in martialArt.Children("martialarttechniques", "martialarttechnique"))
+                    owned++;
+                character.AddMartialArtTechnique(martialArt, chosenTechnique.Id, chosenTechnique.Name, chosenTechnique.Source, chosenTechnique.Page);
+                if (owned > 0 && (character.Created || martialArt.Field("isquality") != "True"))
+                    spendKarma(5);
+                BindMartialArts(list, character);
+            };
+            AddCell(grid, addTechnique, 1);
+            if (!quality)
+            {
+                Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
+                remove.Click += (_, __) =>
+                {
+                    int techniques = 0;
+                    foreach (CharacterNode existing in martialArt.Children("martialarttechniques", "martialarttechnique"))
+                        techniques++;
+                    int cost = Count(martialArt.Field("cost"));
+                    if (cost <= 0 && martialArt.Field("cost").Length == 0)
+                        cost = 7;
+                    spendKarma(-(cost + Math.Max(techniques - 1, 0) * 5));
+                    if (martialArt.Element.Parent != null)
+                        martialArt.Element.Remove();
+                    BindMartialArts(list, character);
+                };
+                AddCell(grid, remove, 2);
+            }
+            return grid;
+        });
+        BindMartialArts(list, character);
+        this.FindControl<Button>("AddMartialArt").Click += async (_, __) =>
+        {
+            if (!character.Created && UserMartialArtCount(character) >= 1)
+            {
+                await Tell("Character creation allows one martial art.");
+                return;
+            }
+            LoadMartialArts();
+            bool magician = character.Magician == "True";
+            bool adept = character.Adept == "True";
+            RequirementFacts facts = RequirementFactsFor(character, magician, adept, new HashSet<string>());
+            List<CatalogItem> choices = new List<CatalogItem>();
+            foreach (MartialArtInfo art in _martialArts)
+            {
+                if (art.IsQuality)
+                    continue;
+                CatalogItem item = new CatalogItem
+                {
+                    Id = art.Id,
+                    Name = art.Name,
+                    Source = art.Source,
+                    Page = art.Page,
+                    Requirements = art.Requirements
+                };
+                if (!MeetsRequirements(item, facts))
+                    continue;
+                choices.Add(item);
+            }
+            choices.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.CurrentCultureIgnoreCase));
+            CatalogItem chosen = await AskCatalog("Martial Art", choices);
+            if (chosen == null)
+                return;
+            int cost = 7;
+            foreach (MartialArtInfo art in _martialArts)
+            {
+                if (art.Id == chosen.Id || art.Name == chosen.Name)
+                {
+                    cost = art.Cost;
+                    break;
+                }
+            }
+            character.AddMartialArt(chosen.Id, chosen.Name, chosen.Source, chosen.Page, cost);
+            spendKarma(cost);
+            BindMartialArts(list, character);
+        };
+    }
+
+    private static int TechniqueKarma(CharacterFile character, CharacterNode art, bool moreThanOne, bool first)
+    {
+        if (!moreThanOne)
+            return 0;
+        if (!character.Created && art.Field("isquality") == "True")
+            return 0;
+        if (character.Created && first)
+            return 0;
+        return 5;
+    }
+
+    private static int UserMartialArtCount(CharacterFile character)
+    {
+        int count = 0;
+        foreach (CharacterNode art in character.MartialArts)
+        {
+            if (art.Field("isquality") != "True")
+                count++;
+        }
+        return count;
+    }
+
+    private static int TechniqueCount(CharacterFile character)
+    {
+        int count = 0;
+        foreach (CharacterNode art in character.MartialArts)
+        {
+            foreach (CharacterNode technique in art.Children("martialarttechniques", "martialarttechnique"))
+                count++;
+        }
+        return count;
+    }
+
+    private static List<CatalogItem> TechniquesFor(CharacterFile character, CharacterNode art)
+    {
+        LoadMartialArts();
+        HashSet<string> owned = new HashSet<string>();
+        foreach (CharacterNode technique in art.Children("martialarttechniques", "martialarttechnique"))
+        {
+            if (technique.Field("name").Length > 0)
+                owned.Add(technique.Field("name"));
+        }
+        MartialArtInfo info = null;
+        MartialArtInfo byName = null;
+        string sourceId = art.Field("sourceid");
+        string name = art.Field("name");
+        foreach (MartialArtInfo candidate in _martialArts)
+        {
+            if (sourceId.Length > 0 && candidate.Id == sourceId)
+            {
+                info = candidate;
+                break;
+            }
+            if (byName == null && candidate.Name == name)
+                byName = candidate;
+        }
+        if (info == null)
+            info = byName;
+        bool magician = character.Magician == "True";
+        bool adept = character.Adept == "True";
+        RequirementFacts facts = RequirementFactsFor(character, magician, adept, new HashSet<string>());
+        List<CatalogItem> choices = new List<CatalogItem>();
+        IEnumerable<string> names = info != null && !info.AllTechniques ? (IEnumerable<string>)info.Techniques : _techniques.Keys;
+        foreach (string techniqueName in names)
+        {
+            if (owned.Contains(techniqueName) || !_techniques.TryGetValue(techniqueName, out TechniqueInfo technique))
+                continue;
+            CatalogItem item = new CatalogItem
+            {
+                Id = technique.Id,
+                Name = technique.Name,
+                Source = technique.Source,
+                Page = technique.Page,
+                Requirements = technique.Requirements
+            };
+            if (!MeetsRequirements(item, facts))
+                continue;
+            choices.Add(item);
+        }
+        choices.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.CurrentCultureIgnoreCase));
+        return choices;
+    }
+
+    private static void LoadMartialArts()
+    {
+        if (_martialArts != null)
+            return;
+        _martialArts = new List<MartialArtInfo>();
+        _techniques = new Dictionary<string, TechniqueInfo>();
+        string path = DataFilePath("martialarts.xml");
+        if (path.Length == 0)
+            return;
+        XElement root = XDocument.Load(path).Root;
+        if (root == null)
+            return;
+        XElement arts = root.Element("martialarts");
+        if (arts != null)
+        {
+            foreach (XElement art in arts.Elements("martialart"))
+            {
+                string artName = art.Element("name")?.Value ?? string.Empty;
+                if (artName.Length == 0)
+                    continue;
+                MartialArtInfo info = new MartialArtInfo
+                {
+                    Id = art.Element("id")?.Value ?? string.Empty,
+                    Name = artName,
+                    Source = art.Element("source")?.Value ?? string.Empty,
+                    Page = art.Element("page")?.Value ?? string.Empty,
+                    IsQuality = art.Element("isquality")?.Value == "True",
+                    AllTechniques = art.Element("alltechniques") != null
+                };
+                string cost = art.Element("cost")?.Value ?? string.Empty;
+                if (int.TryParse(cost, out int parsed))
+                    info.Cost = parsed;
+                XElement techniques = art.Element("techniques");
+                if (techniques != null)
+                {
+                    foreach (XElement technique in techniques.Elements("technique"))
+                    {
+                        string techniqueName = technique.Element("name")?.Value ?? string.Empty;
+                        if (techniqueName.Length > 0)
+                            info.Techniques.Add(techniqueName);
+                    }
+                }
+                XElement required = art.Element("required");
+                if (required != null)
+                {
+                    foreach (XElement group in required.Elements())
+                    {
+                        if (group.Name.LocalName != "allof" && group.Name.LocalName != "oneof")
+                            continue;
+                        info.Requirements.Add(ReadRequirementGroup(group, group.Name.LocalName == "allof"));
+                    }
+                }
+                _martialArts.Add(info);
+            }
+        }
+        XElement catalog = root.Element("techniques");
+        if (catalog == null)
+            return;
+        foreach (XElement technique in catalog.Elements("technique"))
+        {
+            string techniqueName = technique.Element("name")?.Value ?? string.Empty;
+            if (techniqueName.Length == 0 || _techniques.ContainsKey(techniqueName))
+                continue;
+            TechniqueInfo info = new TechniqueInfo
+            {
+                Id = technique.Element("id")?.Value ?? string.Empty,
+                Name = techniqueName,
+                Source = technique.Element("source")?.Value ?? string.Empty,
+                Page = technique.Element("page")?.Value ?? string.Empty
+            };
+            XElement required = technique.Element("required");
+            if (required != null)
+            {
+                foreach (XElement group in required.Elements())
+                {
+                    if (group.Name.LocalName != "allof" && group.Name.LocalName != "oneof")
+                        continue;
+                    info.Requirements.Add(ReadRequirementGroup(group, group.Name.LocalName == "allof"));
+                }
+            }
+            _techniques.Add(techniqueName, info);
+        }
+    }
+
+    private static void BindMartialArts(ListBox list, CharacterFile character)
+    {
+        AvaloniaList<MartialRow> items = new AvaloniaList<MartialRow>();
+        foreach (CharacterNode art in character.MartialArts)
+        {
+            items.Add(new MartialRow { Art = art });
+            foreach (CharacterNode technique in art.Children("martialarttechniques", "martialarttechnique"))
+                items.Add(new MartialRow { Art = art, Technique = technique });
+        }
+        list.ItemsSource = items;
+    }
+
+    private enum PowerChoice { None, Attribute, Skill, Category }
+
+    private sealed class PowerInfo
+    {
+        public string Id = string.Empty;
+        public string Name = string.Empty;
+        public string Source = string.Empty;
+        public string Page = string.Empty;
+        public string Points = "0";
+        public string AdeptWay = "0";
+        public string Action = string.Empty;
+        public bool Levels;
+        public int Limit = int.MaxValue;
+        public int MaxLevels;
+        public PowerChoice Choice;
+        public List<string> Choices = new List<string>();
+        public List<string> SkillCategories = new List<string>();
+        public string ExcludeSkill = string.Empty;
+        public int MinimumRating;
+        public List<RequirementGroup> Requirements = new List<RequirementGroup>();
+    }
+
+    private sealed class PowerRow
+    {
+        public CharacterNode Power;
+    }
+
+    private static List<PowerInfo> _powerData;
+    private static Dictionary<string, string> _skillCategories;
+
+    private void ShowPowers(CharacterFile character)
+    {
+        TextBlock pool = this.FindControl<TextBlock>("PowerPoints");
+        ListBox list = this.FindControl<ListBox>("PowerList");
+        void RefreshPool()
+        {
+            decimal used = 0;
+            foreach (CharacterNode power in character.Powers)
+                used += PowerPointCost(power);
+            decimal total = PowerPointPool(character);
+            pool.Text = "Power Points " + PointText(total - used) + " remaining of " + PointText(total);
+        }
+        list.ItemTemplate = new FuncDataTemplate<PowerRow>((item, _) =>
+        {
+            if (item == null || item.Power == null)
+                return new Panel();
+            CharacterNode power = item.Power;
+            bool levels = power.Field("levels") == "True";
+            int rating = Count(power.Field("rating"));
+            if (rating <= 0)
+                rating = 1;
+            int cap = PowerRatingCap(character, power);
+            Grid grid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse(levels ? "*,Auto,72,72" : "*,Auto,72") };
+            AddCell(grid, new TextBlock { Text = PowerLabel(power), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap }, 0);
+            TextBlock points = new TextBlock { Text = PointText(PowerPointCost(power)), FontWeight = FontWeight.Bold, VerticalAlignment = VerticalAlignment.Center, MinWidth = 36 };
+            int column = 1;
+            if (levels)
+            {
+                NumericUpDown spinner = new NumericUpDown
+                {
+                    Minimum = 1,
+                    Maximum = Math.Max(cap, rating),
+                    Value = rating,
+                    Increment = 1,
+                    FormatString = "0",
+                    MinWidth = 88,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                TextBlock ratingText = new TextBlock { Text = rating.ToString(), FontWeight = FontWeight.Bold, VerticalAlignment = VerticalAlignment.Center, MinWidth = 20 };
+                spinner.ValueChanged += (_, __) =>
+                {
+                    if (!spinner.Value.HasValue)
+                        return;
+                    int next = (int)spinner.Value.Value;
+                    if (next == Count(power.Field("rating")))
+                        return;
+                    ratingText.Text = next.ToString();
+                    power.SetField("rating", next.ToString());
+                    points.Text = PointText(PowerPointCost(power));
+                    RefreshPool();
+                };
+                AddCell(grid, RatingReadout(ratingText, spinner), column);
+                column++;
+            }
+            AddCell(grid, points, column);
+            column++;
+            Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
+            remove.Click += (_, __) =>
+            {
+                if (power.Element.Parent != null)
+                    power.Element.Remove();
+                BindPowers(list, character);
+                RefreshPool();
+            };
+            AddCell(grid, remove, column);
+            return grid;
+        });
+        BindPowers(list, character);
+        RefreshPool();
+        this.FindControl<Button>("AddPower").Click += async (_, __) =>
+        {
+            if (character.Adept != "True")
+            {
+                await Tell("Adept powers require an adept.");
+                return;
+            }
+            LoadPowers();
+            bool magician = character.Magician == "True";
+            RequirementFacts facts = RequirementFactsFor(character, magician, true, new HashSet<string>());
+            List<CatalogItem> choices = new List<CatalogItem>();
+            foreach (PowerInfo info in _powerData)
+            {
+                if (PowerCopies(character, info) >= info.Limit)
+                    continue;
+                CatalogItem item = new CatalogItem
+                {
+                    Id = info.Id,
+                    Name = info.Name,
+                    Source = info.Source,
+                    Page = info.Page,
+                    Requirements = info.Requirements
+                };
+                if (!MeetsRequirements(item, facts))
+                    continue;
+                if (info.Choice != PowerChoice.None && PowerChoices(character, info).Count == 0)
+                    continue;
+                choices.Add(item);
+            }
+            choices.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.CurrentCultureIgnoreCase));
+            CatalogItem chosen = await AskCatalog("Adept Power", choices);
+            if (chosen == null)
+                return;
+            PowerInfo selected = null;
+            foreach (PowerInfo info in _powerData)
+            {
+                if (info.Id == chosen.Id || info.Id.Length == 0 && info.Name == chosen.Name)
+                {
+                    selected = info;
+                    break;
+                }
+            }
+            if (selected == null)
+                return;
+            string extra = string.Empty;
+            if (selected.Choice != PowerChoice.None)
+            {
+                CatalogItem picked = await AskCatalog(selected.Choice == PowerChoice.Attribute ? "Attribute" : selected.Choice == PowerChoice.Skill ? "Skill" : "Category", PowerChoices(character, selected));
+                if (picked == null)
+                    return;
+                extra = picked.Id.Length > 0 ? picked.Id : picked.Name;
+            }
+            character.AddPower(selected.Id, selected.Name, extra, selected.Points, selected.AdeptWay, selected.Action, selected.Levels, selected.MaxLevels, selected.Source, selected.Page);
+            BindPowers(list, character);
+            RefreshPool();
+        };
+    }
+
+    private static void BindPowers(ListBox list, CharacterFile character)
+    {
+        AvaloniaList<PowerRow> items = new AvaloniaList<PowerRow>();
+        foreach (CharacterNode power in character.Powers)
+            items.Add(new PowerRow { Power = power });
+        list.ItemsSource = items;
+    }
+
+    private static string PowerLabel(CharacterNode power)
+    {
+        string name = power.Field("name");
+        string extra = power.Field("extra");
+        if (extra.Length == 0)
+            return name;
+        string shown = extra;
+        switch (extra.ToUpperInvariant())
+        {
+            case "BOD":
+            case "AGI":
+            case "REA":
+            case "STR":
+            case "WIL":
+            case "LOG":
+            case "INT":
+            case "CHA":
+            case "EDG":
+            case "MAG":
+            case "RES":
+                shown = AttributeName(extra);
+                break;
+        }
+        return name + " (" + shown + ")";
+    }
+
+    private static int PowerRatingCap(CharacterFile character, CharacterNode power)
+    {
+        int mag = AttributeTotal(character, "MAG");
+        int cap = mag > 0 ? mag : 1;
+        int maxLevels = Count(power.Field("maxlevels"));
+        if (maxLevels > 0)
+            cap = Math.Min(cap, maxLevels);
+        int rating = Count(power.Field("rating"));
+        return Math.Max(cap, rating);
+    }
+
+    private static decimal PowerPointPool(CharacterFile character)
+    {
+        if (character.Magician == "True" && character.Adept == "True")
+        {
+            int split = Count(character.MysticAdeptPowerPoints);
+            int mag = AttributeTotal(character, "MAG");
+            if (mag > 0 && split > mag)
+                split = mag;
+            return split;
+        }
+        int adeptMagic = AttributeTotal(character, "MAGAdept");
+        if (adeptMagic > 0)
+            return adeptMagic;
+        if (character.Adept == "True")
+            return AttributeTotal(character, "MAG");
+        return 0;
+    }
+
+    private static decimal PowerPointCost(CharacterNode power)
+    {
+        int rating = Count(power.Field("rating"));
+        if (rating <= 0)
+            return 0;
+        decimal points = DecimalOf(power.Field("pointsperlevel"));
+        decimal cost = DecimalOf(power.Field("extrapointcost"));
+        if (power.Field("discounted") == "True")
+            cost -= DecimalOf(power.Field("adeptway"));
+        decimal free = DecimalOf(power.Field("freepoints"));
+        if (rating * points >= free)
+            cost += rating * points;
+        else
+            cost += rating * points - free;
+        return cost < 0 ? 0 : cost;
+    }
+
+    private static string PointText(decimal value)
+    {
+        return value.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private static decimal DecimalOf(string text)
+    {
+        decimal.TryParse(text, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out decimal value);
+        return value;
+    }
+
+    private static int PowerCopies(CharacterFile character, PowerInfo info)
+    {
+        int count = 0;
+        foreach (CharacterNode power in character.Powers)
+        {
+            if (info.Id.Length > 0 && power.Field("sourceid") == info.Id || power.Field("name") == info.Name)
+                count++;
+        }
+        return count;
+    }
+
+    private static List<CatalogItem> PowerChoices(CharacterFile character, PowerInfo info)
+    {
+        List<CatalogItem> choices = new List<CatalogItem>();
+        if (info.Choice == PowerChoice.Attribute || info.Choice == PowerChoice.Category)
+        {
+            foreach (string choice in info.Choices)
+            {
+                if (PowerExtraUsed(character, info, choice))
+                    continue;
+                choices.Add(new CatalogItem { Id = choice, Name = info.Choice == PowerChoice.Attribute ? AttributeName(choice) : choice });
+            }
+            return choices;
+        }
+        if (info.Choice != PowerChoice.Skill)
+            return choices;
+        foreach (CharacterNode skill in character.Skills)
+        {
+            string name = SkillName(skill);
+            if (name.Length == 0 || name == info.ExcludeSkill)
+                continue;
+            string category = skill.Field("skillcategory");
+            if (category.Length == 0 && _skillCategories != null && _skillCategories.TryGetValue(name, out string found))
+                category = found;
+            if (info.SkillCategories.Count > 0 && !info.SkillCategories.Contains(category))
+                continue;
+            if (PowerSkillRating(character, skill) < info.MinimumRating)
+                continue;
+            if (PowerExtraUsed(character, info, name))
+                continue;
+            choices.Add(new CatalogItem { Name = name });
+        }
+        choices.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.CurrentCultureIgnoreCase));
+        return choices;
+    }
+
+    private static bool PowerExtraUsed(CharacterFile character, PowerInfo info, string extra)
+    {
+        foreach (CharacterNode power in character.Powers)
+        {
+            bool same = info.Id.Length > 0 && power.Field("sourceid") == info.Id || power.Field("name") == info.Name;
+            if (same && power.Field("extra") == extra)
+                return true;
+        }
+        return false;
+    }
+
+    private static int PowerSkillRating(CharacterFile character, CharacterNode skill)
+    {
+        int groupBase = 0;
+        int groupKarma = 0;
+        string groupName = SkillGroupName(skill);
+        if (groupName.Length > 0)
+        {
+            foreach (CharacterNode group in character.SkillGroups)
+            {
+                if (group.Field("name") != groupName)
+                    continue;
+                groupBase = Count(group.Field("base"));
+                groupKarma = Count(group.Field("karma"));
+                break;
+            }
+        }
+        int shownBase = groupBase > 0 ? groupBase : Count(skill.Field("base"));
+        return shownBase + Count(skill.Field("karma")) + groupKarma;
+    }
+
+    private static void LoadPowers()
+    {
+        if (_powerData != null)
+            return;
+        _powerData = new List<PowerInfo>();
+        _skillCategories = new Dictionary<string, string>();
+        string skillsPath = DataFilePath("skills.xml");
+        if (skillsPath.Length > 0)
+        {
+            XElement skills = XDocument.Load(skillsPath).Root?.Element("skills");
+            if (skills != null)
+            {
+                foreach (XElement skill in skills.Elements("skill"))
+                {
+                    string name = skill.Element("name")?.Value ?? string.Empty;
+                    string category = skill.Element("category")?.Value ?? string.Empty;
+                    if (name.Length > 0 && category.Length > 0 && !_skillCategories.ContainsKey(name))
+                        _skillCategories.Add(name, category);
+                }
+            }
+        }
+        string path = DataFilePath("powers.xml");
+        if (path.Length == 0)
+            return;
+        XElement powers = XDocument.Load(path).Root?.Element("powers");
+        if (powers == null)
+            return;
+        foreach (XElement power in powers.Elements("power"))
+        {
+            string name = power.Element("name")?.Value ?? string.Empty;
+            if (name.Length == 0)
+                continue;
+            PowerInfo info = new PowerInfo
+            {
+                Id = power.Element("id")?.Value ?? string.Empty,
+                Name = name,
+                Source = power.Element("source")?.Value ?? string.Empty,
+                Page = power.Element("page")?.Value ?? string.Empty,
+                Points = power.Element("points")?.Value ?? "0",
+                AdeptWay = power.Element("adeptway")?.Value ?? "0",
+                Action = power.Element("action")?.Value ?? string.Empty,
+                Levels = power.Element("levels")?.Value == "True"
+            };
+            string maxLevels = power.Element("maxlevels")?.Value ?? power.Element("maxlevel")?.Value ?? string.Empty;
+            if (int.TryParse(maxLevels, out int parsedMax))
+                info.MaxLevels = parsedMax;
+            string limit = power.Element("limit")?.Value ?? string.Empty;
+            if (limit.Length > 0 && limit != "False" && int.TryParse(limit, out int parsedLimit))
+                info.Limit = parsedLimit;
+            XElement bonus = power.Element("bonus");
+            if (bonus != null)
+            {
+                XElement attributes = null;
+                XElement skill = null;
+                XElement category = null;
+                foreach (XElement node in bonus.Descendants())
+                {
+                    if (node.Name.LocalName == "selectattribute" && attributes == null)
+                        attributes = node;
+                    else if (node.Name.LocalName == "selectskill" && skill == null)
+                        skill = node;
+                    else if (node.Name.LocalName == "selectcategory" && category == null)
+                        category = node;
+                }
+                if (attributes != null)
+                {
+                    info.Choice = PowerChoice.Attribute;
+                    foreach (XElement attribute in attributes.Elements("attribute"))
+                    {
+                        if (attribute.Value != null && attribute.Value.Length > 0)
+                            info.Choices.Add(attribute.Value.Trim());
+                    }
+                }
+                else if (skill != null)
+                {
+                    info.Choice = PowerChoice.Skill;
+                    info.ExcludeSkill = skill.Attribute("excludeskill")?.Value ?? string.Empty;
+                    info.MinimumRating = Count(skill.Attribute("minimumrating")?.Value);
+                    string oneCategory = skill.Attribute("skillcategory")?.Value ?? string.Empty;
+                    if (oneCategory.Length > 0)
+                        info.SkillCategories.Add(oneCategory);
+                    XElement categories = skill.Element("skillcategories");
+                    if (categories != null)
+                    {
+                        foreach (XElement item in categories.Elements("category"))
+                        {
+                            if (item.Value != null && item.Value.Length > 0)
+                                info.SkillCategories.Add(item.Value.Trim());
+                        }
+                    }
+                }
+                else if (category != null)
+                {
+                    info.Choice = PowerChoice.Category;
+                    foreach (XElement item in category.Elements("category"))
+                    {
+                        if (item.Value != null && item.Value.Length > 0)
+                            info.Choices.Add(item.Value.Trim());
+                    }
+                }
+            }
+            XElement required = power.Element("required");
+            if (required != null)
+            {
+                foreach (XElement group in required.Elements())
+                {
+                    if (group.Name.LocalName != "allof" && group.Name.LocalName != "oneof")
+                        continue;
+                    info.Requirements.Add(ReadRequirementGroup(group, group.Name.LocalName == "allof"));
+                }
+            }
+            _powerData.Add(info);
+        }
     }
 
     private sealed class SpiritRow

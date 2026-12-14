@@ -112,6 +112,7 @@ public sealed class CharacterFile
     public string Notoriety => Field("notoriety");
     public string PublicAwareness => Field("publicawareness");
     public string InitiateGrade => Field("initiategrade");
+    public string MysticAdeptPowerPoints => Field("magsplitadept");
     public string SubmersionGrade => Field("submersiongrade");
     public string TotalEssence => Field("totaless");
     public string GroupName => Field("groupname");
@@ -251,6 +252,81 @@ public sealed class CharacterFile
             new XElement("ignoreboundspiritlimit", ignoreBoundLimit ? "True" : "False"));
         container.Add(spirit);
         return new CharacterNode(spirit);
+    }
+
+    public CharacterNode AddPower(string id, string name, string extra, string points, string adeptWay, string action, bool levels, int maxLevels, string source, string page)
+    {
+        if (_character == null)
+            return null;
+        XElement container = _character.Element("powers");
+        if (container == null)
+            _character.Add(container = new XElement("powers"));
+        XElement power = new XElement("power",
+            new XElement("sourceid", id ?? string.Empty),
+            new XElement("guid", Guid.NewGuid().ToString("D")),
+            new XElement("name", name ?? string.Empty),
+            new XElement("extra", extra ?? string.Empty),
+            new XElement("pointsperlevel", points ?? "0"),
+            new XElement("adeptway", adeptWay ?? "0"),
+            new XElement("action", action ?? string.Empty),
+            new XElement("rating", "1"),
+            new XElement("extrapointcost", "0"),
+            new XElement("levels", levels ? "True" : "False"),
+            new XElement("maxlevels", maxLevels.ToString()),
+            new XElement("discounted", "False"),
+            new XElement("discountedgeas", "False"),
+            new XElement("bonussource"),
+            new XElement("freepoints", "0"),
+            new XElement("source", source ?? string.Empty),
+            new XElement("page", page ?? string.Empty),
+            new XElement("bonus"),
+            new XElement("adeptwayrequires"),
+            new XElement("enhancements"),
+            new XElement("notes"),
+            new XElement("notesColor", "Black"));
+        container.Add(power);
+        return new CharacterNode(power);
+    }
+
+    public CharacterNode AddMartialArt(string id, string name, string source, string page, int cost)
+    {
+        if (_character == null)
+            return null;
+        XElement container = _character.Element("martialarts");
+        if (container == null)
+            _character.Add(container = new XElement("martialarts"));
+        XElement art = new XElement("martialart",
+            new XElement("name", name ?? string.Empty),
+            new XElement("sourceid", id ?? string.Empty),
+            new XElement("guid", Guid.NewGuid().ToString("D")),
+            new XElement("source", source ?? string.Empty),
+            new XElement("page", page ?? string.Empty),
+            new XElement("cost", cost.ToString()),
+            new XElement("isquality", "False"),
+            new XElement("martialarttechniques"),
+            new XElement("notes"),
+            new XElement("notesColor", "Black"));
+        container.Add(art);
+        return new CharacterNode(art);
+    }
+
+    public CharacterNode AddMartialArtTechnique(CharacterNode art, string id, string name, string source, string page)
+    {
+        if (art == null)
+            return null;
+        XElement container = art.Element.Element("martialarttechniques");
+        if (container == null)
+            art.Element.Add(container = new XElement("martialarttechniques"));
+        XElement technique = new XElement("martialarttechnique",
+            new XElement("sourceid", id ?? string.Empty),
+            new XElement("guid", Guid.NewGuid().ToString("D")),
+            new XElement("name", name ?? string.Empty),
+            new XElement("notes"),
+            new XElement("notesColor", "Black"),
+            new XElement("source", source ?? string.Empty),
+            new XElement("page", page ?? string.Empty));
+        container.Add(technique);
+        return new CharacterNode(technique);
     }
 
     public CharacterNode AddQuality(string id, string name, string extra, int karma, string category, string source, string page, bool contribute)
