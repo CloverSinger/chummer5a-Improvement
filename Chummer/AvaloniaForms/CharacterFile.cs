@@ -332,6 +332,49 @@ public sealed class CharacterFile
         return new CharacterNode(gear);
     }
 
+    public CharacterNode AddGearChild(CharacterNode parent, string id, string name, string category, int rating, string minRating, string maxRating, decimal qty, decimal costFor, string cost, string capacity, string armorCapacity, string avail, string weight, string extra, string source, string page, string ammoFor)
+    {
+        if (parent == null || parent.Element == null)
+            return null;
+        XElement container = parent.Element.Element("children");
+        if (container == null)
+            parent.Element.Add(container = new XElement("children"));
+        XElement gear = new XElement("gear",
+            new XElement("sourceid", id ?? string.Empty),
+            new XElement("guid", Guid.NewGuid().ToString("D")),
+            new XElement("name", name ?? string.Empty),
+            new XElement("category", category ?? string.Empty),
+            new XElement("capacity", capacity ?? string.Empty),
+            new XElement("armorcapacity", armorCapacity ?? string.Empty),
+            new XElement("minrating", minRating ?? string.Empty),
+            new XElement("maxrating", maxRating ?? string.Empty),
+            new XElement("rating", rating.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new XElement("qty", PointText(qty)),
+            new XElement("avail", avail ?? string.Empty),
+            costFor > 1 ? new XElement("costfor", PointText(costFor)) : null,
+            new XElement("cost", cost ?? string.Empty),
+            new XElement("weight", weight ?? string.Empty),
+            new XElement("extra", extra ?? string.Empty),
+            new XElement("ammoforweapontype", ammoFor ?? string.Empty),
+            new XElement("bonded", "False"),
+            new XElement("equipped", "True"),
+            new XElement("wirelesson", "False"),
+            new XElement("stolen", "False"),
+            new XElement("included", "False"),
+            new XElement("parentid", parent.Field("guid")),
+            new XElement("bonus"),
+            new XElement("wirelessbonus"),
+            new XElement("source", source ?? string.Empty),
+            new XElement("page", page ?? string.Empty),
+            new XElement("children"),
+            new XElement("location"),
+            new XElement("notes"),
+            new XElement("notesColor", "Black"),
+            new XElement("discountedcost", "False"));
+        container.Add(gear);
+        return new CharacterNode(gear);
+    }
+
     private static string PointText(decimal value)
     {
         return value.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
