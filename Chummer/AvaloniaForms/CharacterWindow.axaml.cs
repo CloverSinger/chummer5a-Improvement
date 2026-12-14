@@ -4154,6 +4154,7 @@ public partial class CharacterWindow : Window
             if (vehicle.Field("included") != "True")
                 total -= PurchasePrice(PurchaseKind.Vehicle, vehicle);
             total -= VehicleModRefund(vehicle);
+            total -= WeaponMountRefund(vehicle);
         }
         foreach (CharacterNode drug in character.Drugs)
             total -= PurchasePrice(PurchaseKind.Drug, drug);
@@ -7624,6 +7625,24 @@ public partial class CharacterWindow : Window
         public XElement Forbidden;
     }
 
+    private sealed class WeaponMountPart
+    {
+        public string Id = string.Empty;
+        public string Name = string.Empty;
+        public string Category = string.Empty;
+        public string Slots = "0";
+        public string Cost = "0";
+        public string Avail = string.Empty;
+        public string Source = string.Empty;
+        public string Page = string.Empty;
+        public string WeaponCategories = string.Empty;
+        public bool OptionalDrone;
+        public XElement RequiredVehicle;
+        public XElement ForbiddenVehicle;
+        public XElement RequiredDetails;
+        public XElement ForbiddenDetails;
+    }
+
     private sealed class ArmorModInfo
     {
         public string Id = string.Empty;
@@ -8057,6 +8076,7 @@ public partial class CharacterWindow : Window
     private static List<WeaponAccessoryInfo> _accessories;
     private static List<ArmorModInfo> _armorMods;
     private static List<VehicleModInfo> _vehicleMods;
+    private static List<WeaponMountPart> _weaponMounts;
 
     private void ShowPurchases(CharacterFile character, Action refresh, PurchaseKind kind)
     {
@@ -8100,6 +8120,8 @@ public partial class CharacterWindow : Window
             {
                 foreach (CharacterNode mod in captured.Children("mods", "mod"))
                     text.Children.Add(VehicleModLine(character, captured, mod, list, refresh));
+                foreach (CharacterNode mount in captured.Children("weaponmounts", "weaponmount"))
+                    text.Children.Add(WeaponMountLine(character, captured, mount, list, refresh));
                 string extra = VehicleExtraText(captured);
                 if (extra.Length > 0)
                     text.Children.Add(new TextBlock { Text = extra, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
@@ -8162,9 +8184,14 @@ public partial class CharacterWindow : Window
             }
             else if (vehicle)
             {
-                Button addVehicleMod = new Button { Content = "Mod", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+                Button addVehicleMod = new Button { Content = "Mod", VerticalAlignment = VerticalAlignment.Center };
                 addVehicleMod.Click += async (_, __) => await PickVehicleMod(character, captured, list, refresh);
-                AddCell(grid, addVehicleMod, 1);
+                Button addMount = new Button { Content = "Mount", VerticalAlignment = VerticalAlignment.Center };
+                addMount.Click += async (_, __) => await PickWeaponMount(character, captured, list, refresh);
+                StackPanel mountButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 0, 8, 0) };
+                mountButtons.Children.Add(addVehicleMod);
+                mountButtons.Children.Add(addMount);
+                AddCell(grid, mountButtons, 1);
                 removeColumn = 2;
             }
             Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
@@ -8176,7 +8203,10 @@ public partial class CharacterWindow : Window
                 if (kind == PurchaseKind.Armor)
                     nuyen += ArmorModRefund(captured);
                 if (kind == PurchaseKind.Vehicle)
+                {
                     nuyen += VehicleModRefund(captured);
+                    nuyen += WeaponMountRefund(captured);
+                }
                 if (captured.Element.Parent != null)
                     captured.Element.Remove();
                 SpendNuyen(character, nuyen, refresh);
@@ -8632,6 +8662,7 @@ public partial class CharacterWindow : Window
         _accessories = new List<WeaponAccessoryInfo>();
         _armorMods = new List<ArmorModInfo>();
         _vehicleMods = new List<VehicleModInfo>();
+        _weaponMounts = new List<WeaponMountPart>();
         LoadPurchaseFile("armor.xml", "armors", "armor", _armor, _armorCategories, true, false);
         LoadPurchaseFile("weapons.xml", "weapons", "weapon", _weapons, _weaponCategories, true, true);
         LoadPurchaseFile("drugs.xml", "drugs", "drug", _drugs, _drugCategories, false, false);
@@ -8652,7 +8683,10 @@ public partial class CharacterWindow : Window
         if (file == "armor.xml")
             LoadArmorMods(root);
         if (file == "vehicles.xml")
+        {
             LoadVehicleMods(root);
+            LoadWeaponMounts(root);
+        }
         if (file == "drugs.xml")
         {
             XElement grades = root.Element("grades");
@@ -9480,6 +9514,354 @@ public partial class CharacterWindow : Window
         return text.ToString();
     }
 
+    private static void LoadWeaponMounts(XElement root)
+    {
+        if (_weaponMounts == null)
+            _weaponMounts = new List<WeaponMountPart>();
+        XElement mounts = root.Element("weaponmounts");
+        if (mounts == null)
+            return;
+        foreach (XElement node in mounts.Elements("weaponmount"))
+        {
+            if (node.Element("hide") != null)
+                continue;
+            string name = node.Element("name")?.Value ?? string.Empty;
+            if (name.Length == 0)
+                continue;
+            XElement required = node.Element("required");
+            XElement forbidden = node.Element("forbidden");
+            _weaponMounts.Add(new WeaponMountPart
+            {
+                Id = node.Element("id")?.Value ?? string.Empty,
+                Name = name,
+                Category = node.Element("category")?.Value ?? string.Empty,
+                Slots = node.Element("slots")?.Value ?? "0",
+                Cost = node.Element("cost")?.Value ?? "0",
+                Avail = node.Element("avail")?.Value ?? string.Empty,
+                Source = node.Element("source")?.Value ?? string.Empty,
+                Page = node.Element("page")?.Value ?? string.Empty,
+                WeaponCategories = node.Element("weaponcategories")?.Value ?? string.Empty,
+                OptionalDrone = node.Element("optionaldrone") != null,
+                RequiredVehicle = required?.Element("vehicledetails"),
+                ForbiddenVehicle = forbidden?.Element("vehicledetails"),
+                RequiredDetails = required?.Element("weaponmountdetails"),
+                ForbiddenDetails = forbidden?.Element("weaponmountdetails")
+            });
+        }
+    }
+
+    private static Control WeaponMountLine(CharacterFile character, CharacterNode vehicle, CharacterNode mount, ListBox list, Action refresh)
+    {
+        bool included = mount.Field("included") == "True";
+        StackPanel text = new StackPanel { Margin = new Thickness(16, 2, 0, 0) };
+        text.Children.Add(new TextBlock { Text = WeaponMountLabel(mount), TextWrapping = TextWrapping.Wrap });
+        foreach (CharacterNode weapon in mount.Children("weapons", "weapon"))
+        {
+            string name = weapon.Field("name");
+            if (name.Length > 0)
+                text.Children.Add(new TextBlock { Text = "    " + name, TextWrapping = TextWrapping.Wrap });
+        }
+        if (included)
+            return text;
+        Grid row = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,72"), Margin = new Thickness(16, 2, 0, 0) };
+        text.Margin = new Thickness(0);
+        AddCell(row, text, 0);
+        Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
+        CharacterNode captured = mount;
+        remove.Click += (_, __) =>
+        {
+            decimal nuyen = WeaponMountPrice(vehicle, captured);
+            if (captured.Element.Parent != null)
+                captured.Element.Remove();
+            SpendNuyen(character, nuyen, refresh);
+            BindPurchases(list, character, PurchaseKind.Vehicle);
+        };
+        AddCell(row, remove, 1);
+        return row;
+    }
+
+    private static string WeaponMountLabel(CharacterNode mount)
+    {
+        StringBuilder text = new StringBuilder(mount.Field("name"));
+        foreach (CharacterNode option in mount.Children("weaponmountoptions", "weaponmountoption"))
+        {
+            string name = option.Field("name");
+            if (name.Length == 0)
+                continue;
+            text.Append(text.Length == mount.Field("name").Length ? "  " : ", ");
+            text.Append(name);
+        }
+        return text.ToString();
+    }
+
+    private async Task PickWeaponMount(CharacterFile character, CharacterNode vehicle, ListBox list, Action refresh)
+    {
+        LoadPurchases();
+        bool drone = vehicle.Field("category").IndexOf("Drone", StringComparison.OrdinalIgnoreCase) >= 0;
+        int remaining = VehicleSlotsRemaining(vehicle, "Weapons");
+        List<WeaponMountPart> sizes = new List<WeaponMountPart>();
+        foreach (WeaponMountPart size in _weaponMounts)
+        {
+            if (size.Category != "Size" || !WeaponMountSizeAllowed(vehicle, drone, size))
+                continue;
+            if (!WeaponMountComboFits(vehicle, drone, size, null, null, null, remaining))
+                continue;
+            sizes.Add(size);
+        }
+        sizes.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.OrdinalIgnoreCase));
+        if (sizes.Count == 0)
+        {
+            await VehicleNotice("No mounts fit this vehicle.", "Weapon Mount");
+            return;
+        }
+        Window dialog = new Window
+        {
+            Title = "Weapon Mount",
+            Width = 420,
+            Height = 280,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            CanResize = false
+        };
+        ComboBox sizeBox = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+        ComboBox visibilityBox = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+        ComboBox flexibilityBox = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+        ComboBox controlBox = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+        List<WeaponMountPart> visibilities = new List<WeaponMountPart>();
+        List<WeaponMountPart> flexibilities = new List<WeaponMountPart>();
+        List<WeaponMountPart> controls = new List<WeaponMountPart>();
+        bool filling = false;
+        void Fill(ComboBox box, List<WeaponMountPart> target, List<WeaponMountPart> source)
+        {
+            target.Clear();
+            target.AddRange(source);
+            List<string> names = new List<string>();
+            foreach (WeaponMountPart part in target)
+                names.Add(part.Name);
+            box.ItemsSource = names;
+            if (names.Count > 0)
+                box.SelectedIndex = 0;
+        }
+        void RefreshOptions()
+        {
+            if (sizeBox.SelectedIndex < 0 || sizeBox.SelectedIndex >= sizes.Count)
+                return;
+            WeaponMountPart size = sizes[sizeBox.SelectedIndex];
+            filling = true;
+            Fill(visibilityBox, visibilities, WeaponMountOptions(vehicle, drone, size, "Visibility", null, null, null, remaining));
+            Fill(flexibilityBox, flexibilities, WeaponMountOptions(vehicle, drone, size, "Flexibility", visibilityBox.SelectedIndex < 0 || visibilities.Count == 0 ? null : visibilities[visibilityBox.SelectedIndex], null, null, remaining));
+            WeaponMountPart visibility = visibilityBox.SelectedIndex < 0 || visibilityBox.SelectedIndex >= visibilities.Count ? null : visibilities[visibilityBox.SelectedIndex];
+            WeaponMountPart flexibility = flexibilityBox.SelectedIndex < 0 || flexibilityBox.SelectedIndex >= flexibilities.Count ? null : flexibilities[flexibilityBox.SelectedIndex];
+            Fill(controlBox, controls, WeaponMountOptions(vehicle, drone, size, "Control", visibility, flexibility, null, remaining));
+            filling = false;
+        }
+        sizeBox.ItemsSource = sizes.ConvertAll(part => part.Name);
+        sizeBox.SelectedIndex = 0;
+        sizeBox.SelectionChanged += (_, __) =>
+        {
+            if (!filling)
+                RefreshOptions();
+        };
+        visibilityBox.SelectionChanged += (_, __) =>
+        {
+            if (filling || sizeBox.SelectedIndex < 0)
+                return;
+            filling = true;
+            WeaponMountPart size = sizes[sizeBox.SelectedIndex];
+            WeaponMountPart visibility = visibilityBox.SelectedIndex < 0 || visibilityBox.SelectedIndex >= visibilities.Count ? null : visibilities[visibilityBox.SelectedIndex];
+            Fill(flexibilityBox, flexibilities, WeaponMountOptions(vehicle, drone, size, "Flexibility", visibility, null, null, remaining));
+            WeaponMountPart flexibility = flexibilityBox.SelectedIndex < 0 || flexibilityBox.SelectedIndex >= flexibilities.Count ? null : flexibilities[flexibilityBox.SelectedIndex];
+            Fill(controlBox, controls, WeaponMountOptions(vehicle, drone, size, "Control", visibility, flexibility, null, remaining));
+            filling = false;
+        };
+        flexibilityBox.SelectionChanged += (_, __) =>
+        {
+            if (filling || sizeBox.SelectedIndex < 0)
+                return;
+            filling = true;
+            WeaponMountPart size = sizes[sizeBox.SelectedIndex];
+            WeaponMountPart visibility = visibilityBox.SelectedIndex < 0 || visibilityBox.SelectedIndex >= visibilities.Count ? null : visibilities[visibilityBox.SelectedIndex];
+            WeaponMountPart flexibility = flexibilityBox.SelectedIndex < 0 || flexibilityBox.SelectedIndex >= flexibilities.Count ? null : flexibilities[flexibilityBox.SelectedIndex];
+            Fill(controlBox, controls, WeaponMountOptions(vehicle, drone, size, "Control", visibility, flexibility, null, remaining));
+            filling = false;
+        };
+        RefreshOptions();
+        Button add = new Button { Content = "Add", MinWidth = 72 };
+        Button cancel = new Button { Content = "Cancel", MinWidth = 72 };
+        add.Click += (_, __) => dialog.Close(true);
+        cancel.Click += (_, __) => dialog.Close(false);
+        StackPanel buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(add);
+        Grid form = new Grid { RowDefinitions = RowDefinitions.Parse("Auto,Auto,Auto,Auto"), ColumnDefinitions = ColumnDefinitions.Parse("Auto,*"), Margin = new Thickness(12) };
+        AddMountField(form, 0, "Size", sizeBox);
+        AddMountField(form, 1, "Visibility", visibilityBox);
+        AddMountField(form, 2, "Flexibility", flexibilityBox);
+        AddMountField(form, 3, "Control", controlBox);
+        DockPanel panel = new DockPanel { Margin = new Thickness(12) };
+        DockPanel.SetDock(buttons, Dock.Bottom);
+        buttons.Margin = new Thickness(0, 12, 0, 0);
+        panel.Children.Add(buttons);
+        panel.Children.Add(form);
+        dialog.Content = panel;
+        object result = await dialog.ShowDialog<object>(this);
+        if (!(result is bool accepted) || !accepted)
+            return;
+        if (sizeBox.SelectedIndex < 0 || visibilityBox.SelectedIndex < 0 || flexibilityBox.SelectedIndex < 0 || controlBox.SelectedIndex < 0)
+            return;
+        WeaponMountPart chosenSize = sizes[sizeBox.SelectedIndex];
+        WeaponMountPart chosenVisibility = visibilities[visibilityBox.SelectedIndex];
+        WeaponMountPart chosenFlexibility = flexibilities[flexibilityBox.SelectedIndex];
+        WeaponMountPart chosenControl = controls[controlBox.SelectedIndex];
+        if (WeaponMountSlots(vehicle, chosenSize, chosenVisibility, chosenFlexibility, chosenControl) > remaining)
+            return;
+        CharacterNode added = character.AddWeaponMount(vehicle, chosenSize.Id, chosenSize.Name, chosenSize.Slots, chosenSize.Avail, chosenSize.Cost, chosenSize.Source, chosenSize.Page, chosenSize.WeaponCategories, chosenVisibility.Id, chosenVisibility.Name, chosenVisibility.Slots, chosenVisibility.Avail, chosenVisibility.Cost, chosenFlexibility.Id, chosenFlexibility.Name, chosenFlexibility.Slots, chosenFlexibility.Avail, chosenFlexibility.Cost, chosenControl.Id, chosenControl.Name, chosenControl.Slots, chosenControl.Avail, chosenControl.Cost);
+        if (added == null)
+            return;
+        SpendNuyen(character, -WeaponMountPrice(vehicle, added), refresh);
+        BindPurchases(list, character, PurchaseKind.Vehicle);
+    }
+
+    private static void AddMountField(Grid form, int row, string label, Control field)
+    {
+        TextBlock caption = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 8) };
+        field.Margin = new Thickness(0, 0, 0, 8);
+        Grid.SetRow(caption, row);
+        Grid.SetColumn(caption, 0);
+        Grid.SetRow(field, row);
+        Grid.SetColumn(field, 1);
+        form.Children.Add(caption);
+        form.Children.Add(field);
+    }
+
+    private static List<WeaponMountPart> WeaponMountOptions(CharacterNode vehicle, bool drone, WeaponMountPart size, string category, WeaponMountPart visibility, WeaponMountPart flexibility, WeaponMountPart control, int remaining)
+    {
+        List<WeaponMountPart> options = new List<WeaponMountPart>();
+        foreach (WeaponMountPart part in _weaponMounts)
+        {
+            if (part.Category != category || !WeaponMountOptionAllowed(vehicle, drone, size, part))
+                continue;
+            WeaponMountPart nextVisibility = category == "Visibility" ? part : visibility;
+            WeaponMountPart nextFlexibility = category == "Flexibility" ? part : flexibility;
+            WeaponMountPart nextControl = category == "Control" ? part : control;
+            if (!WeaponMountComboFits(vehicle, drone, size, nextVisibility, nextFlexibility, nextControl, remaining))
+                continue;
+            options.Add(part);
+        }
+        options.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.OrdinalIgnoreCase));
+        return options;
+    }
+
+    private static bool WeaponMountComboFits(CharacterNode vehicle, bool drone, WeaponMountPart size, WeaponMountPart visibility, WeaponMountPart flexibility, WeaponMountPart control, int remaining)
+    {
+        List<WeaponMountPart> visibilities = visibility == null ? WeaponMountCategory(vehicle, drone, size, "Visibility") : new List<WeaponMountPart> { visibility };
+        List<WeaponMountPart> flexibilities = flexibility == null ? WeaponMountCategory(vehicle, drone, size, "Flexibility") : new List<WeaponMountPart> { flexibility };
+        List<WeaponMountPart> controls = control == null ? WeaponMountCategory(vehicle, drone, size, "Control") : new List<WeaponMountPart> { control };
+        if (visibilities.Count == 0 || flexibilities.Count == 0 || controls.Count == 0)
+            return false;
+        foreach (WeaponMountPart vis in visibilities)
+        {
+            foreach (WeaponMountPart flex in flexibilities)
+            {
+                foreach (WeaponMountPart held in controls)
+                {
+                    if (WeaponMountSlots(vehicle, size, vis, flex, held) <= remaining)
+                        return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static List<WeaponMountPart> WeaponMountCategory(CharacterNode vehicle, bool drone, WeaponMountPart size, string category)
+    {
+        List<WeaponMountPart> options = new List<WeaponMountPart>();
+        foreach (WeaponMountPart part in _weaponMounts)
+        {
+            if (part.Category == category && WeaponMountOptionAllowed(vehicle, drone, size, part))
+                options.Add(part);
+        }
+        return options;
+    }
+
+    private static int WeaponMountSlots(CharacterNode vehicle, WeaponMountPart size, WeaponMountPart visibility, WeaponMountPart flexibility, WeaponMountPart control)
+    {
+        return WeaponMountPartSlots(vehicle, size) + WeaponMountPartSlots(vehicle, visibility) + WeaponMountPartSlots(vehicle, flexibility) + WeaponMountPartSlots(vehicle, control);
+    }
+
+    private static int WeaponMountPartSlots(CharacterNode vehicle, WeaponMountPart part)
+    {
+        if (part == null)
+            return 0;
+        return VehicleModSlotCost(part.Slots, 0, vehicle);
+    }
+
+    private static bool WeaponMountSizeAllowed(CharacterNode vehicle, bool drone, WeaponMountPart size)
+    {
+        if (!drone && size.OptionalDrone)
+            return false;
+        if (size.ForbiddenVehicle != null && size.ForbiddenVehicle.HasElements && VehicleRuleMet(vehicle, size.ForbiddenVehicle))
+            return false;
+        if (size.RequiredVehicle != null && size.RequiredVehicle.HasElements && !VehicleRuleMet(vehicle, size.RequiredVehicle))
+            return false;
+        return true;
+    }
+
+    private static bool WeaponMountOptionAllowed(CharacterNode vehicle, bool drone, WeaponMountPart size, WeaponMountPart option)
+    {
+        if (!WeaponMountSizeAllowed(vehicle, drone, option))
+            return false;
+        string tag = option.Category.ToLowerInvariant();
+        if (size.RequiredDetails != null)
+            return MountDetailAllows(size.RequiredDetails, tag, option.Name);
+        return !MountDetailForbids(size.ForbiddenDetails, tag, option.Name);
+    }
+
+    private static bool MountDetailForbids(XElement details, string tag, string name)
+    {
+        if (details == null)
+            return false;
+        foreach (XElement child in details.Elements(tag))
+        {
+            if (child.Value == name)
+                return true;
+        }
+        return false;
+    }
+
+    private static bool MountDetailAllows(XElement details, string tag, string name)
+    {
+        foreach (XElement child in details.Elements(tag))
+        {
+            if (child.Value == name)
+                return true;
+        }
+        return false;
+    }
+
+    private static decimal WeaponMountRefund(CharacterNode vehicle)
+    {
+        decimal total = 0;
+        foreach (CharacterNode mount in vehicle.Children("weaponmounts", "weaponmount"))
+        {
+            if (mount.Field("included") == "True")
+                continue;
+            total += WeaponMountPrice(vehicle, mount);
+        }
+        return total;
+    }
+
+    private static decimal WeaponMountPrice(CharacterNode vehicle, CharacterNode mount)
+    {
+        if (mount.Field("included") == "True")
+            return 0;
+        decimal cost = VehicleFormula(mount.Field("cost"), 0, vehicle);
+        foreach (CharacterNode option in mount.Children("weaponmountoptions", "weaponmountoption"))
+            cost += VehicleFormula(option.Field("cost"), 0, vehicle);
+        if (mount.Field("discountedcost") == "True")
+            cost *= 0.9m;
+        return cost;
+    }
+
     private async Task PickVehicleMod(CharacterFile character, CharacterNode vehicle, ListBox list, Action refresh)
     {
         LoadPurchases();
@@ -9576,11 +9958,11 @@ public partial class CharacterWindow : Window
         BindPurchases(list, character, PurchaseKind.Vehicle);
     }
 
-    private async Task VehicleNotice(string message)
+    private async Task VehicleNotice(string message, string title = "Vehicle Mod")
     {
         Window empty = new Window
         {
-            Title = "Vehicle Mod",
+            Title = title,
             Width = 360,
             Height = 140,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,

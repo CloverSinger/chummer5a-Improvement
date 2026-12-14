@@ -560,6 +560,52 @@ public sealed class CharacterFile
         return new CharacterNode(item);
     }
 
+    public CharacterNode AddWeaponMount(CharacterNode vehicle, string id, string name, string slots, string avail, string cost, string source, string page, string weaponCategories, string visibilityId, string visibilityName, string visibilitySlots, string visibilityAvail, string visibilityCost, string flexibilityId, string flexibilityName, string flexibilitySlots, string flexibilityAvail, string flexibilityCost, string controlId, string controlName, string controlSlots, string controlAvail, string controlCost)
+    {
+        if (vehicle == null || vehicle.Element == null)
+            return null;
+        XElement mounts = vehicle.Element.Element("weaponmounts");
+        if (mounts == null)
+            vehicle.Element.Add(mounts = new XElement("weaponmounts"));
+        XElement item = new XElement("weaponmount",
+            new XElement("guid", Guid.NewGuid().ToString("D")),
+            new XElement("sourceid", id ?? string.Empty),
+            new XElement("name", name ?? string.Empty),
+            new XElement("category", "Size"),
+            new XElement("limit"),
+            new XElement("slots", slots ?? "0"),
+            new XElement("avail", avail ?? string.Empty),
+            new XElement("cost", cost ?? "0"),
+            new XElement("markup", "0"),
+            new XElement("extra"),
+            new XElement("source", source ?? string.Empty),
+            new XElement("page", page ?? string.Empty),
+            new XElement("included", "False"),
+            new XElement("equipped", "True"),
+            new XElement("weaponmountcategories", weaponCategories ?? string.Empty),
+            new XElement("weapons"),
+            new XElement("weaponmountoptions",
+                WeaponMountOption(visibilityId, visibilityName, "Visibility", visibilitySlots, visibilityAvail, visibilityCost),
+                WeaponMountOption(flexibilityId, flexibilityName, "Flexibility", flexibilitySlots, flexibilityAvail, flexibilityCost),
+                WeaponMountOption(controlId, controlName, "Control", controlSlots, controlAvail, controlCost)),
+            new XElement("mods"),
+            new XElement("notes"),
+            new XElement("discountedcost", "False"));
+        mounts.Add(item);
+        return new CharacterNode(item);
+    }
+
+    private static XElement WeaponMountOption(string id, string name, string category, string slots, string avail, string cost)
+    {
+        return new XElement("weaponmountoption",
+            new XElement("id", id ?? string.Empty),
+            new XElement("name", name ?? string.Empty),
+            new XElement("category", category ?? string.Empty),
+            new XElement("slots", slots ?? "0"),
+            new XElement("avail", avail ?? string.Empty),
+            new XElement("cost", cost ?? "0"));
+    }
+
     public CharacterNode AddContact(string name, string role, string location, string metatype, int connection, int loyalty, bool group)
     {
         if (_character == null)
