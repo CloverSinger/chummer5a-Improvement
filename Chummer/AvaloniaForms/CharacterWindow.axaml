@@ -181,7 +181,10 @@
           </TabItem>
           <TabItem Header="Lifestyles">
             <DockPanel>
-              <Button x:Name="AddLifestyle" DockPanel.Dock="Top" Content="Add Lifestyle" HorizontalAlignment="Left" Margin="0,0,0,8"/>
+              <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="12" Margin="0,0,0,8">
+                <Button x:Name="AddLifestyle" Content="Add Lifestyle"/>
+                <Button x:Name="AddAdvancedLifestyle" Content="Advanced"/>
+              </StackPanel>
               <ListBox x:Name="LifestyleList"/>
             </DockPanel>
           </TabItem>

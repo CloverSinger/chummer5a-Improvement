@@ -8449,6 +8449,7 @@ public partial class CharacterWindow : Window
     private static List<WeaponMountModInfo> _weaponMountMods;
     private static List<LifestyleQualityInfo> _lifestyleQualities;
     private static Dictionary<string, List<LifestyleFreeGrid>> _lifestyleFreeGrids;
+    private static Dictionary<string, LifestyleBand> _lifestyleBands;
 
     private sealed class LifestyleQualityInfo
     {
@@ -8846,6 +8847,8 @@ public partial class CharacterWindow : Window
             }
             else if (lifestyle)
             {
+                if (LifestyleIsAdvanced(captured))
+                    text.Children.Add(LifestyleAspectControls(character, captured, title, refresh));
                 foreach (CharacterNode quality in captured.Children("lifestylequalities", "lifestylequality"))
                     text.Children.Add(LifestyleQualityLine(character, captured, quality, list, refresh));
             }
@@ -9021,6 +9024,38 @@ public partial class CharacterWindow : Window
             SpendNuyen(character, -PurchasePrice(kind, added), refresh);
             BindPurchases(list, character, kind);
         };
+        if (kind == PurchaseKind.Lifestyle)
+            this.FindControl<Button>("AddAdvancedLifestyle").Click += async (_, __) => await AddAdvancedLifestyle(character, list, refresh);
+    }
+
+    private async System.Threading.Tasks.Task AddAdvancedLifestyle(CharacterFile character, ListBox list, Action refresh)
+    {
+        LoadPurchases();
+        List<PurchaseItem> catalog = PurchaseCatalog(PurchaseKind.Lifestyle);
+        PurchaseChoice choice = await AskPurchase("Lifestyle", catalog, PurchaseCategories(PurchaseKind.Lifestyle), false, true, "Months", false);
+        if (choice == null)
+            return;
+        PurchaseItem selected = choice.Item;
+        CharacterNode added = character.AddLifestyle(selected.Id, selected.Name, choice.Cost, (int)choice.Quantity, selected.Dice, selected.Lp, selected.Multiplier, selected.Source, selected.Page);
+        if (added == null)
+            return;
+        added.SetField("type", "Advanced");
+        LifestyleBand band = LifestyleBandFor(selected.Name);
+        added.SetField("area", "0");
+        added.SetField("comforts", "0");
+        added.SetField("security", "0");
+        added.SetField("basearea", band.AreaMinimum.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        added.SetField("basecomforts", band.ComfortMinimum.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        added.SetField("basesecurity", band.SecurityMinimum.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        added.SetField("maxarea", band.AreaLimit.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        added.SetField("maxcomforts", band.ComfortLimit.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        added.SetField("maxsecurity", band.SecurityLimit.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        added.SetField("costforarea", PointText(band.AreaCost));
+        added.SetField("costforcomforts", PointText(band.ComfortCost));
+        added.SetField("costforsecurity", PointText(band.SecurityCost));
+        AddLifestyleFreeGrids(character, added, selected.Id);
+        SpendNuyen(character, -PurchasePrice(PurchaseKind.Lifestyle, added), refresh);
+        BindPurchases(list, character, PurchaseKind.Lifestyle);
     }
 
     private static List<PurchaseItem> PurchaseCatalog(PurchaseKind kind)
@@ -9366,6 +9401,13 @@ public partial class CharacterWindow : Window
             }
         }
         decimal monthly = raw * baseMultiplier;
+        int area = Count(lifestyle.Field("area"));
+        int comforts = Count(lifestyle.Field("comforts"));
+        int security = Count(lifestyle.Field("security"));
+        int aspectPoints = area + comforts + security;
+        if (aspectPoints != 0)
+            monthly *= 1 + 0.1m * aspectPoints;
+        monthly += area * LifestyleAspectRate(lifestyle, "area") + comforts * LifestyleAspectRate(lifestyle, "comforts") + security * LifestyleAspectRate(lifestyle, "security");
         monthly = monthly * assetMultiplier + assetFlat;
         monthly = monthly * otherMultiplier + otherFlat;
         int roommates = LifestyleRoommateCount(lifestyle);
@@ -9397,6 +9439,216 @@ public partial class CharacterWindow : Window
         if (primary != null)
             return primary.Value != "True";
         return true;
+    }
+
+    private sealed class LifestyleBand
+    {
+        public int AreaMinimum;
+        public int AreaLimit;
+        public int ComfortMinimum;
+        public int ComfortLimit;
+        public int SecurityMinimum;
+        public int SecurityLimit;
+        public decimal AreaCost;
+        public decimal ComfortCost;
+        public decimal SecurityCost;
+    }
+
+    private static void LoadLifestyleBands(XElement root)
+    {
+        if (_lifestyleBands == null)
+            _lifestyleBands = new Dictionary<string, LifestyleBand>(System.StringComparer.OrdinalIgnoreCase);
+        ReadLifestyleBand(root, "neighborhoods", "neighborhood", 0);
+        ReadLifestyleBand(root, "comforts", "comfort", 1);
+        ReadLifestyleBand(root, "securities", "security", 2);
+        XElement lifestyles = root.Element("lifestyles");
+        if (lifestyles == null)
+            return;
+        foreach (XElement node in lifestyles.Elements("lifestyle"))
+        {
+            string name = node.Element("name")?.Value ?? string.Empty;
+            if (name.Length == 0)
+                continue;
+            LifestyleBand band = LifestyleBandFor(name);
+            if (node.Element("costforarea") != null)
+                band.AreaCost = DecimalOf(node.Element("costforarea").Value);
+            if (node.Element("costforcomforts") != null)
+                band.ComfortCost = DecimalOf(node.Element("costforcomforts").Value);
+            if (node.Element("costforsecurity") != null)
+                band.SecurityCost = DecimalOf(node.Element("costforsecurity").Value);
+        }
+    }
+
+    private static void ReadLifestyleBand(XElement root, string containerName, string itemName, int kind)
+    {
+        XElement container = root.Element(containerName);
+        if (container == null)
+            return;
+        foreach (XElement node in container.Elements(itemName))
+        {
+            string name = node.Element("name")?.Value ?? string.Empty;
+            if (name.Length == 0)
+                continue;
+            LifestyleBand band = LifestyleBandFor(name);
+            int minimum = Count(node.Element("minimum")?.Value);
+            int limit = Count(node.Element("limit")?.Value);
+            if (kind == 0)
+            {
+                band.AreaMinimum = minimum;
+                band.AreaLimit = limit;
+            }
+            else if (kind == 1)
+            {
+                band.ComfortMinimum = minimum;
+                band.ComfortLimit = limit;
+            }
+            else
+            {
+                band.SecurityMinimum = minimum;
+                band.SecurityLimit = limit;
+            }
+        }
+    }
+
+    private static LifestyleBand LifestyleBandFor(string name)
+    {
+        if (name == "Middle")
+            name = "Medium";
+        if (_lifestyleBands == null)
+            _lifestyleBands = new Dictionary<string, LifestyleBand>(System.StringComparer.OrdinalIgnoreCase);
+        if (!_lifestyleBands.TryGetValue(name ?? string.Empty, out LifestyleBand band))
+        {
+            band = new LifestyleBand();
+            _lifestyleBands[name ?? string.Empty] = band;
+        }
+        return band;
+    }
+
+    private static string LifestyleBaseName(CharacterNode lifestyle)
+    {
+        string name = lifestyle.Field("baselifestyle");
+        if (name.Length == 0)
+            name = lifestyle.Field("name");
+        return name == "Middle" ? "Medium" : name;
+    }
+
+    private static bool LifestyleIsAdvanced(CharacterNode lifestyle)
+    {
+        string type = lifestyle.Field("type");
+        return type.Length > 0 && type != "Standard";
+    }
+
+    private static int LifestyleAspectCap(CharacterNode lifestyle, string kind)
+    {
+        string maxName = kind == "area" ? "maxarea" : kind == "comforts" ? "maxcomforts" : "maxsecurity";
+        string baseName = kind == "area" ? "basearea" : kind == "comforts" ? "basecomforts" : "basesecurity";
+        XElement maxElement = lifestyle.Element == null ? null : lifestyle.Element.Element(maxName);
+        XElement baseElement = lifestyle.Element == null ? null : lifestyle.Element.Element(baseName);
+        int maximum;
+        int minimum;
+        if (maxElement != null && baseElement != null)
+        {
+            maximum = Count(maxElement.Value);
+            minimum = Count(baseElement.Value);
+        }
+        else
+        {
+            LifestyleBand band = LifestyleBandFor(LifestyleBaseName(lifestyle));
+            if (kind == "area")
+            {
+                maximum = band.AreaLimit;
+                minimum = band.AreaMinimum;
+            }
+            else if (kind == "comforts")
+            {
+                maximum = band.ComfortLimit;
+                minimum = band.ComfortMinimum;
+            }
+            else
+            {
+                maximum = band.SecurityLimit;
+                minimum = band.SecurityMinimum;
+            }
+        }
+        int room = maximum - minimum;
+        return room < 0 ? 0 : room;
+    }
+
+    private static decimal LifestyleAspectRate(CharacterNode lifestyle, string kind)
+    {
+        string primary = kind == "area" ? "costforarea" : kind == "comforts" ? "costforcomforts" : "costforsecurity";
+        XElement element = lifestyle.Element == null ? null : lifestyle.Element.Element(primary);
+        if (element == null && kind == "area" && lifestyle.Element != null)
+            element = lifestyle.Element.Element("costforearea");
+        if (element != null)
+            return DecimalOf(element.Value);
+        LifestyleBand band = LifestyleBandFor(LifestyleBaseName(lifestyle));
+        if (kind == "area")
+            return band.AreaCost;
+        if (kind == "comforts")
+            return band.ComfortCost;
+        return band.SecurityCost;
+    }
+
+    private Control LifestyleAspectControls(CharacterFile character, CharacterNode lifestyle, TextBlock title, Action refresh)
+    {
+        StackPanel block = new StackPanel { Spacing = 4, Margin = new Thickness(0, 4, 0, 0) };
+        block.Children.Add(LifestyleAspectSpinner(character, lifestyle, title, refresh, "Area", "area"));
+        block.Children.Add(LifestyleAspectSpinner(character, lifestyle, title, refresh, "Comforts", "comforts"));
+        block.Children.Add(LifestyleAspectSpinner(character, lifestyle, title, refresh, "Security", "security"));
+        return block;
+    }
+
+    private Control LifestyleAspectSpinner(CharacterFile character, CharacterNode lifestyle, TextBlock title, Action refresh, string label, string field)
+    {
+        int stored = Count(lifestyle.Field(field));
+        if (stored < 0)
+            stored = 0;
+        int cap = LifestyleAspectCap(lifestyle, field);
+        TextBlock count = new TextBlock { Text = stored.ToString(), FontWeight = FontWeight.Bold, VerticalAlignment = VerticalAlignment.Center, MinWidth = 24 };
+        NumericUpDown spinner = new NumericUpDown
+        {
+            Minimum = 0,
+            Maximum = Math.Max(cap, stored),
+            Value = stored,
+            Increment = 1,
+            FormatString = "0",
+            MinWidth = 88,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        bool updating = false;
+        spinner.ValueChanged += (_, __) =>
+        {
+            if (updating || !spinner.Value.HasValue)
+                return;
+            int next = (int)spinner.Value.Value;
+            if (next < 0)
+                next = 0;
+            int current = Count(lifestyle.Field(field));
+            if (current < 0)
+                current = 0;
+            if (next == current)
+                return;
+            if (next > current && (next > cap || LifestylePointsRemaining(lifestyle, 0) - (next - current) < 0))
+            {
+                updating = true;
+                spinner.Value = current;
+                count.Text = current.ToString();
+                updating = false;
+                return;
+            }
+            decimal before = LifestylePricedMonthly(character, lifestyle);
+            lifestyle.SetField(field, next.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            count.Text = next.ToString();
+            decimal after = LifestylePricedMonthly(character, lifestyle);
+            SpendNuyen(character, (before - after) * LifestyleMonths(lifestyle), refresh);
+            title.Text = PurchaseText(character, PurchaseKind.Lifestyle, lifestyle);
+        };
+        StackPanel line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        line.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, MinWidth = 72 });
+        line.Children.Add(count);
+        line.Children.Add(spinner);
+        return line;
     }
 
     private Control LifestyleRoommateControls(CharacterFile character, CharacterNode lifestyle, TextBlock title, Action refresh)
@@ -9547,7 +9799,7 @@ public partial class CharacterWindow : Window
         int cap = pool * 2;
         if (bonus > cap)
             bonus = cap;
-        return pool + bonus - spent;
+        return pool + bonus - spent - Count(lifestyle.Field("area")) - Count(lifestyle.Field("comforts")) - Count(lifestyle.Field("security"));
     }
 
     private static decimal DrugGradeCost(string name)
@@ -9698,6 +9950,7 @@ public partial class CharacterWindow : Window
         _weaponMountMods = new List<WeaponMountModInfo>();
         _lifestyleQualities = new List<LifestyleQualityInfo>();
         _lifestyleFreeGrids = new Dictionary<string, List<LifestyleFreeGrid>>();
+        _lifestyleBands = new Dictionary<string, LifestyleBand>(System.StringComparer.OrdinalIgnoreCase);
         LoadPurchaseFile("armor.xml", "armors", "armor", _armor, _armorCategories, true, false);
         LoadPurchaseFile("weapons.xml", "weapons", "weapon", _weapons, _weaponCategories, true, true);
         LoadPurchaseFile("drugs.xml", "drugs", "drug", _drugs, _drugCategories, false, false);
@@ -9724,7 +9977,10 @@ public partial class CharacterWindow : Window
             LoadWeaponMountMods(root);
         }
         if (file == "lifestyles.xml")
+        {
             LoadLifestyleQualities(root);
+            LoadLifestyleBands(root);
+        }
         if (file == "drugs.xml")
         {
             XElement grades = root.Element("grades");
