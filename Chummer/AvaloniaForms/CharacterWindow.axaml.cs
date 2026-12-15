@@ -4460,12 +4460,7 @@ public partial class CharacterWindow : Window
         foreach (CharacterNode drug in character.Drugs)
             total -= PurchasePrice(PurchaseKind.Drug, drug);
         foreach (CharacterNode lifestyle in character.Lifestyles)
-        {
-            decimal cost = PurchasePrice(PurchaseKind.Lifestyle, lifestyle);
-            if (lifestyle.Field("trustfund") != "True")
-                cost *= 1 + LifestyleMetatypePercent(character, lifestyle) / 100;
-            total -= cost;
-        }
+            total -= LifestyleShown(character, lifestyle) * LifestyleMonths(lifestyle);
         return total;
     }
 
@@ -8452,6 +8447,291 @@ public partial class CharacterWindow : Window
     private static List<VehicleModInfo> _vehicleMods;
     private static List<WeaponMountPart> _weaponMounts;
     private static List<WeaponMountModInfo> _weaponMountMods;
+    private static List<LifestyleQualityInfo> _lifestyleQualities;
+
+    private sealed class LifestyleQualityInfo
+    {
+        public string Id = string.Empty;
+        public string Name = string.Empty;
+        public string Category = string.Empty;
+        public string Cost = string.Empty;
+        public string Multiplier = string.Empty;
+        public string BaseMultiplier = string.Empty;
+        public string Source = string.Empty;
+        public string Page = string.Empty;
+        public string Allowed = string.Empty;
+        public int Lp;
+        public bool Free;
+        public bool AllowMultiple;
+        public bool NeedsExtra;
+        public readonly List<LifestyleQualityRule> Required = new List<LifestyleQualityRule>();
+        public readonly List<string> ForbiddenLifestyle = new List<string>();
+        public readonly List<string> ForbiddenCharacter = new List<string>();
+    }
+
+    private sealed class LifestyleQualityRule
+    {
+        public bool All;
+        public readonly List<string> CharacterNames = new List<string>();
+        public readonly List<string> LifestyleNames = new List<string>();
+    }
+
+    private static void LoadLifestyleQualities(XElement root)
+    {
+        if (_lifestyleQualities == null)
+            _lifestyleQualities = new List<LifestyleQualityInfo>();
+        XElement qualities = root.Element("qualities");
+        if (qualities == null)
+            return;
+        foreach (XElement node in qualities.Elements("quality"))
+        {
+            string name = node.Element("name")?.Value ?? string.Empty;
+            string category = node.Element("category")?.Value ?? string.Empty;
+            if (name.Length == 0 || (category != "Positive" && category != "Negative"))
+                continue;
+            LifestyleQualityInfo info = new LifestyleQualityInfo
+            {
+                Id = node.Element("id")?.Value ?? string.Empty,
+                Name = name,
+                Category = category,
+                Cost = node.Element("cost")?.Value ?? string.Empty,
+                Multiplier = node.Element("multiplier")?.Value ?? string.Empty,
+                BaseMultiplier = node.Element("multiplierbaseonly")?.Value ?? string.Empty,
+                Source = node.Element("source")?.Value ?? string.Empty,
+                Page = node.Element("page")?.Value ?? string.Empty,
+                Allowed = node.Element("allowed")?.Value ?? string.Empty,
+                Lp = Count(node.Element("lp")?.Value),
+                Free = node.Element("free") != null && node.Element("free").Value != "False",
+                AllowMultiple = node.Element("allowmultiple") != null,
+                NeedsExtra = node.Element("bonus")?.Element("selecttext") != null
+            };
+            XElement required = node.Element("required");
+            if (required != null)
+            {
+                foreach (XElement group in required.Elements())
+                {
+                    LifestyleQualityRule rule = new LifestyleQualityRule { All = group.Name.LocalName == "allof" };
+                    foreach (XElement child in group.Elements())
+                    {
+                        string value = child.Value == null ? string.Empty : child.Value.Trim();
+                        if (value.Length == 0)
+                            continue;
+                        if (child.Name.LocalName == "characterquality")
+                            rule.CharacterNames.Add(value);
+                        else if (child.Name.LocalName == "lifestylequality")
+                            rule.LifestyleNames.Add(value);
+                    }
+                    if (rule.CharacterNames.Count > 0 || rule.LifestyleNames.Count > 0)
+                        info.Required.Add(rule);
+                }
+            }
+            XElement forbidden = node.Element("forbidden");
+            if (forbidden != null)
+            {
+                foreach (XElement child in forbidden.Descendants())
+                {
+                    string value = child.Value == null ? string.Empty : child.Value.Trim();
+                    if (value.Length == 0 || child.HasElements)
+                        continue;
+                    if (child.Name.LocalName == "characterquality")
+                        info.ForbiddenCharacter.Add(value);
+                    else if (child.Name.LocalName == "lifestylequality")
+                        info.ForbiddenLifestyle.Add(value);
+                }
+            }
+            _lifestyleQualities.Add(info);
+        }
+    }
+
+    private static bool LifestyleQualityAllowed(CharacterFile character, CharacterNode lifestyle, LifestyleQualityInfo info)
+    {
+        if (!LifestyleFits(lifestyle, info.Allowed))
+            return false;
+        if (!info.AllowMultiple && LifestyleHasQuality(lifestyle, info.Name, info.Id))
+            return false;
+        int now = LifestylePointsRemaining(lifestyle, 0);
+        int next = LifestylePointsRemaining(lifestyle, info.Free ? 0 : info.Lp);
+        if (next < 0 && next < now)
+            return false;
+        foreach (string name in info.ForbiddenLifestyle)
+        {
+            if (LifestyleHasQuality(lifestyle, name, string.Empty))
+                return false;
+        }
+        foreach (string name in info.ForbiddenCharacter)
+        {
+            if (CharacterHasQuality(character, name))
+                return false;
+        }
+        foreach (LifestyleQualityRule rule in info.Required)
+        {
+            if (!LifestyleRuleMet(character, lifestyle, rule))
+                return false;
+        }
+        return true;
+    }
+
+    private static bool LifestyleFits(CharacterNode lifestyle, string allowed)
+    {
+        if (allowed.Length == 0)
+            return true;
+        string name = lifestyle.Field("baselifestyle");
+        if (name.Length == 0)
+            name = lifestyle.Field("name");
+        foreach (string part in allowed.Split(','))
+        {
+            if (part.Trim() == name)
+                return true;
+        }
+        return false;
+    }
+
+    private static bool LifestyleHasQuality(CharacterNode lifestyle, string name, string id)
+    {
+        foreach (CharacterNode quality in lifestyle.Children("lifestylequalities", "lifestylequality"))
+        {
+            if (id.Length > 0 && quality.Field("sourceid") == id)
+                return true;
+            if (quality.Field("name") == name)
+                return true;
+        }
+        return false;
+    }
+
+    private static bool CharacterHasQuality(CharacterFile character, string name)
+    {
+        foreach (CharacterNode quality in character.Qualities)
+        {
+            if (quality.Field("name") == name)
+                return true;
+        }
+        return false;
+    }
+
+    private static bool LifestyleRuleMet(CharacterFile character, CharacterNode lifestyle, LifestyleQualityRule rule)
+    {
+        bool characterMatch = rule.CharacterNames.Count == 0;
+        bool lifestyleMatch = rule.LifestyleNames.Count == 0;
+        if (rule.All)
+        {
+            foreach (string name in rule.CharacterNames)
+            {
+                if (!CharacterHasQuality(character, name))
+                    return false;
+            }
+            foreach (string name in rule.LifestyleNames)
+            {
+                if (!LifestyleHasQuality(lifestyle, name, string.Empty))
+                    return false;
+            }
+            return true;
+        }
+        if (rule.CharacterNames.Count > 0)
+        {
+            characterMatch = false;
+            foreach (string name in rule.CharacterNames)
+            {
+                if (CharacterHasQuality(character, name))
+                {
+                    characterMatch = true;
+                    break;
+                }
+            }
+        }
+        if (rule.LifestyleNames.Count > 0)
+        {
+            lifestyleMatch = false;
+            foreach (string name in rule.LifestyleNames)
+            {
+                if (LifestyleHasQuality(lifestyle, name, string.Empty))
+                {
+                    lifestyleMatch = true;
+                    break;
+                }
+            }
+        }
+        if (rule.CharacterNames.Count > 0 && rule.LifestyleNames.Count > 0)
+            return characterMatch || lifestyleMatch;
+        return characterMatch && lifestyleMatch;
+    }
+
+    private static string LifestyleQualityLabel(CharacterNode quality)
+    {
+        string extra = quality.Field("extra");
+        string name = quality.Field("name");
+        return extra.Length == 0 ? name : name + " (" + extra + ")";
+    }
+
+    private Control LifestyleQualityLine(CharacterFile character, CharacterNode lifestyle, CharacterNode quality, ListBox list, Action refresh)
+    {
+        string label = LifestyleQualityLabel(quality);
+        if (LifestyleQualityFree(quality) || (quality.Field("category") != "Positive" && quality.Field("category") != "Negative"))
+            return new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(16, 2, 0, 0) };
+        Grid row = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,72"), Margin = new Thickness(16, 2, 0, 0) };
+        AddCell(row, new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center }, 0);
+        Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
+        CharacterNode capturedLifestyle = lifestyle;
+        CharacterNode captured = quality;
+        remove.Click += (_, __) =>
+        {
+            decimal before = LifestyleMonthlyBase(capturedLifestyle);
+            if (captured.Element.Parent != null)
+                captured.Element.Remove();
+            decimal after = LifestyleMonthlyBase(capturedLifestyle);
+            SpendNuyen(character, (before - after) * LifestyleMonths(capturedLifestyle), refresh);
+            BindPurchases(list, character, PurchaseKind.Lifestyle);
+        };
+        AddCell(row, remove, 1);
+        return row;
+    }
+
+    private async System.Threading.Tasks.Task PickLifestyleQuality(CharacterFile character, CharacterNode lifestyle, ListBox list, Action refresh)
+    {
+        LoadPurchases();
+        List<LifestyleQualityInfo> matches = new List<LifestyleQualityInfo>();
+        foreach (LifestyleQualityInfo info in _lifestyleQualities)
+        {
+            if (LifestyleQualityAllowed(character, lifestyle, info))
+                matches.Add(info);
+        }
+        matches.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.CurrentCultureIgnoreCase));
+        List<CatalogItem> choices = new List<CatalogItem>();
+        foreach (LifestyleQualityInfo info in matches)
+            choices.Add(new CatalogItem { Id = info.Id, Name = info.Name });
+        if (choices.Count == 0)
+        {
+            await VehicleNotice("No qualities fit this lifestyle.", "Lifestyle");
+            return;
+        }
+        CatalogItem selected = await AskCatalog("Lifestyle Quality", choices);
+        if (selected == null)
+            return;
+        LifestyleQualityInfo chosen = null;
+        foreach (LifestyleQualityInfo info in matches)
+        {
+            if (info.Id == selected.Id && info.Name == selected.Name)
+            {
+                chosen = info;
+                break;
+            }
+        }
+        if (chosen == null)
+            return;
+        string extra = string.Empty;
+        if (chosen.NeedsExtra)
+        {
+            extra = await AskText("Lifestyle Quality", chosen.Name);
+            if (extra == null)
+                return;
+        }
+        decimal before = LifestyleMonthlyBase(lifestyle);
+        CharacterNode added = character.AddLifestyleQuality(lifestyle, chosen.Id, chosen.Name, chosen.Category, extra, chosen.Cost, chosen.Multiplier, chosen.BaseMultiplier, chosen.Lp, chosen.Free, chosen.Source, chosen.Page);
+        if (added == null)
+            return;
+        decimal after = LifestyleMonthlyBase(lifestyle);
+        SpendNuyen(character, (before - after) * LifestyleMonths(lifestyle), refresh);
+        BindPurchases(list, character, PurchaseKind.Lifestyle);
+    }
 
     private void ShowPurchases(CharacterFile character, Action refresh, PurchaseKind kind)
     {
@@ -8470,9 +8750,10 @@ public partial class CharacterWindow : Window
             bool weapon = kind == PurchaseKind.Weapon;
             bool armor = kind == PurchaseKind.Armor;
             bool vehicle = kind == PurchaseKind.Vehicle;
+            bool lifestyle = kind == PurchaseKind.Lifestyle;
             CharacterNode captured = item.Item;
             bool accessoryButton = weapon && WeaponAllowsAccessories(captured);
-            Grid grid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse(drug ? "*,160,72" : accessoryButton || armor || vehicle ? "*,Auto,72" : "*,72") };
+            Grid grid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse(drug ? "*,160,72" : accessoryButton || armor || vehicle || lifestyle ? "*,Auto,72" : "*,72") };
             StackPanel text = new StackPanel();
             text.Children.Add(new TextBlock { Text = PurchaseText(character, kind, item.Item), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
             if (weapon)
@@ -8502,6 +8783,11 @@ public partial class CharacterWindow : Window
                 string extra = VehicleExtraText(captured);
                 if (extra.Length > 0)
                     text.Children.Add(new TextBlock { Text = extra, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+            }
+            else if (lifestyle)
+            {
+                foreach (CharacterNode quality in captured.Children("lifestylequalities", "lifestylequality"))
+                    text.Children.Add(LifestyleQualityLine(character, captured, quality, list, refresh));
             }
             else
             {
@@ -8574,10 +8860,17 @@ public partial class CharacterWindow : Window
                 AddCell(grid, mountButtons, 1);
                 removeColumn = 2;
             }
+            else if (lifestyle)
+            {
+                Button addQuality = new Button { Content = "Quality", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+                addQuality.Click += async (_, __) => await PickLifestyleQuality(character, captured, list, refresh);
+                AddCell(grid, addQuality, 1);
+                removeColumn = 2;
+            }
             Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
             remove.Click += (_, __) =>
             {
-                decimal nuyen = PurchasePrice(kind, captured);
+                decimal nuyen = kind == PurchaseKind.Lifestyle ? LifestyleMonthlyBase(captured) * LifestyleMonths(captured) : PurchasePrice(kind, captured);
                 if (kind == PurchaseKind.Weapon)
                     nuyen += WeaponAccessoryRefund(captured);
                 if (kind == PurchaseKind.Armor)
@@ -8899,9 +9192,86 @@ public partial class CharacterWindow : Window
         decimal monthly = DecimalOf(cost);
         if (cost.Length > 0 && monthly == 0 && cost.Trim() != "0")
             return cost;
+        return PointText(LifestyleShown(character, lifestyle));
+    }
+
+    private static int LifestyleMonths(CharacterNode lifestyle)
+    {
+        int months = Count(lifestyle.Field("months"));
+        return months <= 0 ? 1 : months;
+    }
+
+    private static decimal LifestyleShown(CharacterFile character, CharacterNode lifestyle)
+    {
+        decimal monthly = LifestyleMonthlyBase(lifestyle);
         if (lifestyle.Field("trustfund") != "True")
             monthly *= 1 + LifestyleMetatypePercent(character, lifestyle) / 100;
-        return PointText(monthly);
+        return monthly;
+    }
+
+    private static decimal LifestyleMonthlyBase(CharacterNode lifestyle)
+    {
+        decimal monthly = DecimalOf(lifestyle.Field("cost"));
+        decimal baseMultiplier = 1;
+        decimal otherMultiplier = 1;
+        decimal flat = 0;
+        foreach (CharacterNode quality in lifestyle.Children("lifestylequalities", "lifestylequality"))
+        {
+            if (!LifestyleQualityPriced(quality))
+                continue;
+            decimal basePart = DecimalOf(quality.Field("basemultiplier"));
+            if (basePart != 0)
+                baseMultiplier *= 1 + basePart / 100;
+            decimal part = DecimalOf(quality.Field("multiplier"));
+            if (part != 0)
+                otherMultiplier *= 1 + part / 100;
+            flat += CyberwareFormula(quality.Field("cost"), 0);
+        }
+        monthly = monthly * baseMultiplier * otherMultiplier + flat;
+        return monthly < 0 ? 0 : monthly;
+    }
+
+    private static bool LifestyleQualityPriced(CharacterNode quality)
+    {
+        if (quality.Field("free") == "True" || quality.Field("lifestylequalitysource") == "BuiltIn")
+            return false;
+        string category = quality.Field("category");
+        return category == "Positive" || category == "Negative";
+    }
+
+    private static bool LifestyleQualityFree(CharacterNode quality)
+    {
+        return quality.Field("free") == "True" || quality.Field("lifestylequalitysource") == "BuiltIn";
+    }
+
+    private static int LifestylePointCost(CharacterNode quality)
+    {
+        if (quality.Field("free") == "True" || quality.Field("uselpcost") == "False")
+            return 0;
+        return Count(quality.Field("lp"));
+    }
+
+    private static int LifestylePointsRemaining(CharacterNode lifestyle, int extra)
+    {
+        int pool = Count(lifestyle.Field("lp"));
+        int spent = 0;
+        int returned = 0;
+        foreach (CharacterNode quality in lifestyle.Children("lifestylequalities", "lifestylequality"))
+        {
+            int lp = LifestylePointCost(quality);
+            if (lp > 0)
+                spent += lp;
+            else if (lp < 0)
+                returned -= lp;
+        }
+        if (extra > 0)
+            spent += extra;
+        else if (extra < 0)
+            returned -= extra;
+        int cap = pool * 2;
+        if (returned > cap)
+            returned = cap;
+        return pool + returned - spent;
     }
 
     private static decimal DrugGradeCost(string name)
@@ -9050,6 +9420,7 @@ public partial class CharacterWindow : Window
         _vehicleMods = new List<VehicleModInfo>();
         _weaponMounts = new List<WeaponMountPart>();
         _weaponMountMods = new List<WeaponMountModInfo>();
+        _lifestyleQualities = new List<LifestyleQualityInfo>();
         LoadPurchaseFile("armor.xml", "armors", "armor", _armor, _armorCategories, true, false);
         LoadPurchaseFile("weapons.xml", "weapons", "weapon", _weapons, _weaponCategories, true, true);
         LoadPurchaseFile("drugs.xml", "drugs", "drug", _drugs, _drugCategories, false, false);
@@ -9075,6 +9446,8 @@ public partial class CharacterWindow : Window
             LoadWeaponMounts(root);
             LoadWeaponMountMods(root);
         }
+        if (file == "lifestyles.xml")
+            LoadLifestyleQualities(root);
         if (file == "drugs.xml")
         {
             XElement grades = root.Element("grades");

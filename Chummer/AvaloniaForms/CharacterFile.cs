@@ -648,6 +648,39 @@ public sealed class CharacterFile
         return new CharacterNode(item);
     }
 
+    public CharacterNode AddLifestyleQuality(CharacterNode lifestyle, string id, string name, string category, string extra, string cost, string multiplier, string baseMultiplier, int lp, bool free, string source, string page)
+    {
+        if (lifestyle == null || lifestyle.Element == null)
+            return null;
+        XElement container = lifestyle.Element.Element("lifestylequalities");
+        if (container == null)
+            lifestyle.Element.Add(container = new XElement("lifestylequalities"));
+        XElement item = new XElement("lifestylequality",
+            new XElement("sourceid", id ?? string.Empty),
+            new XElement("guid", Guid.NewGuid().ToString("D")),
+            new XElement("name", name ?? string.Empty),
+            new XElement("category", category ?? string.Empty),
+            new XElement("extra", extra ?? string.Empty),
+            new XElement("cost", cost ?? string.Empty),
+            new XElement("multiplier", multiplier ?? string.Empty),
+            new XElement("basemultiplier", baseMultiplier ?? string.Empty),
+            new XElement("lp", lp.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new XElement("uselpcost", "True"),
+            new XElement("print", "True"),
+            new XElement("lifestylequalitytype", category ?? string.Empty),
+            new XElement("lifestylequalitysource", "Selected"),
+            new XElement("free", free ? "True" : "False"),
+            new XElement("isfreegrid", "False"),
+            new XElement("source", source ?? string.Empty),
+            new XElement("page", page ?? string.Empty),
+            new XElement("allowed", string.Empty),
+            new XElement("bonus", string.Empty),
+            new XElement("notes"),
+            new XElement("notesColor", "Black"));
+        container.Add(item);
+        return new CharacterNode(item);
+    }
+
     public CharacterNode AddVehicle(string id, string name, string category, string handling, string accel, string speed, string pilot, string body, string armor, string sensor, string seats, string avail, string cost, string source, string page)
     {
         if (_character == null)
