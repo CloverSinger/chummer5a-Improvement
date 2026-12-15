@@ -8805,9 +8805,17 @@ public partial class CharacterWindow : Window
             bool lifestyle = kind == PurchaseKind.Lifestyle;
             CharacterNode captured = item.Item;
             bool accessoryButton = weapon && WeaponAllowsAccessories(captured);
-            Grid grid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse(drug ? "*,160,72" : accessoryButton || armor || vehicle || lifestyle ? "*,Auto,72" : "*,72") };
+            string columns = "*,72";
+            if (drug)
+                columns = "*,160,72";
+            else if (lifestyle)
+                columns = "*,Auto,Auto,72";
+            else if (accessoryButton || armor || vehicle)
+                columns = "*,Auto,72";
+            Grid grid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse(columns) };
             StackPanel text = new StackPanel();
-            text.Children.Add(new TextBlock { Text = PurchaseText(character, kind, item.Item), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+            TextBlock title = new TextBlock { Text = PurchaseText(character, kind, item.Item), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+            text.Children.Add(title);
             if (weapon)
             {
                 foreach (CharacterNode accessory in captured.Children("accessories", "accessory"))
@@ -8914,10 +8922,11 @@ public partial class CharacterWindow : Window
             }
             else if (lifestyle)
             {
+                AddCell(grid, LifestyleRoommateControls(character, captured, title, refresh), 1);
                 Button addQuality = new Button { Content = "Quality", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
                 addQuality.Click += async (_, __) => await PickLifestyleQuality(character, captured, list, refresh);
-                AddCell(grid, addQuality, 1);
-                removeColumn = 2;
+                AddCell(grid, addQuality, 2);
+                removeColumn = 3;
             }
             Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
             remove.Click += (_, __) =>
@@ -9359,7 +9368,121 @@ public partial class CharacterWindow : Window
         decimal monthly = raw * baseMultiplier;
         monthly = monthly * assetMultiplier + assetFlat;
         monthly = monthly * otherMultiplier + otherFlat;
-        return monthly < 0 ? 0 : monthly;
+        int roommates = LifestyleRoommateCount(lifestyle);
+        if (roommates > 0)
+            monthly *= 1 + 0.1m * roommates;
+        if (monthly < 0)
+            monthly = 0;
+        if (LifestyleSplitsCost(lifestyle))
+            monthly /= roommates + 1;
+        return monthly;
+    }
+
+    private static int LifestyleRoommateCount(CharacterNode lifestyle)
+    {
+        if (lifestyle.Field("trustfund") == "True")
+            return 0;
+        int roommates = Count(lifestyle.Field("roommates"));
+        return roommates < 0 ? 0 : roommates;
+    }
+
+    private static bool LifestyleSplitsCost(CharacterNode lifestyle)
+    {
+        if (LifestyleRoommateCount(lifestyle) <= 0 || lifestyle.Element == null)
+            return false;
+        XElement split = lifestyle.Element.Element("splitcostwithroommates");
+        if (split != null)
+            return split.Value == "True";
+        XElement primary = lifestyle.Element.Element("primarytenant");
+        if (primary != null)
+            return primary.Value != "True";
+        return true;
+    }
+
+    private Control LifestyleRoommateControls(CharacterFile character, CharacterNode lifestyle, TextBlock title, Action refresh)
+    {
+        bool trust = lifestyle.Field("trustfund") == "True";
+        int stored = trust ? 0 : Count(lifestyle.Field("roommates"));
+        if (stored < 0)
+            stored = 0;
+        TextBlock count = new TextBlock { Text = stored.ToString(), FontWeight = FontWeight.Bold, VerticalAlignment = VerticalAlignment.Center, MinWidth = 24 };
+        NumericUpDown roommates = new NumericUpDown
+        {
+            Minimum = 0,
+            Maximum = Math.Max(100, stored),
+            Value = stored,
+            Increment = 1,
+            FormatString = "0",
+            MinWidth = 88,
+            IsEnabled = !trust,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        CheckBox split = new CheckBox
+        {
+            Content = "Split",
+            IsChecked = !trust && LifestyleSplitsCost(lifestyle),
+            IsEnabled = !trust && stored > 0,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0)
+        };
+        bool updating = false;
+        roommates.ValueChanged += (_, __) =>
+        {
+            if (trust || updating || !roommates.Value.HasValue)
+                return;
+            int next = (int)roommates.Value.Value;
+            if (next < 0)
+                next = 0;
+            int current = Count(lifestyle.Field("roommates"));
+            if (next == current)
+                return;
+            decimal before = LifestylePricedMonthly(character, lifestyle);
+            lifestyle.SetField("roommates", next.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            if (next == 0)
+            {
+                lifestyle.SetField("splitcostwithroommates", "False");
+                updating = true;
+                split.IsChecked = false;
+                split.IsEnabled = false;
+                updating = false;
+            }
+            else
+            {
+                if (lifestyle.Element.Element("splitcostwithroommates") == null)
+                    lifestyle.SetField("splitcostwithroommates", split.IsChecked == true ? "True" : "False");
+                split.IsEnabled = true;
+            }
+            count.Text = next.ToString();
+            decimal after = LifestylePricedMonthly(character, lifestyle);
+            SpendNuyen(character, (before - after) * LifestyleMonths(lifestyle), refresh);
+            title.Text = PurchaseText(character, kind: PurchaseKind.Lifestyle, lifestyle);
+        };
+        split.IsCheckedChanged += (_, __) =>
+        {
+            if (trust || updating)
+                return;
+            bool on = split.IsChecked == true;
+            if (on == LifestyleSplitsCost(lifestyle))
+                return;
+            if (on && Count(lifestyle.Field("roommates")) <= 0)
+            {
+                updating = true;
+                split.IsChecked = false;
+                updating = false;
+                return;
+            }
+            decimal before = LifestylePricedMonthly(character, lifestyle);
+            lifestyle.SetField("splitcostwithroommates", on ? "True" : "False");
+            decimal after = LifestylePricedMonthly(character, lifestyle);
+            SpendNuyen(character, (before - after) * LifestyleMonths(lifestyle), refresh);
+            title.Text = PurchaseText(character, PurchaseKind.Lifestyle, lifestyle);
+        };
+        StackPanel line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(0, 0, 8, 0) };
+        line.Children.Add(new TextBlock { Text = "Roommates", VerticalAlignment = VerticalAlignment.Center });
+        line.Children.Add(count);
+        line.Children.Add(roommates);
+        line.Children.Add(split);
+        return line;
     }
 
     private static bool LifestyleQualityPriced(CharacterNode quality)
@@ -9420,10 +9543,11 @@ public partial class CharacterWindow : Window
             spent += extra;
         else if (extra < 0)
             returned -= extra;
+        int bonus = LifestyleRoommateCount(lifestyle) + returned;
         int cap = pool * 2;
-        if (returned > cap)
-            returned = cap;
-        return pool + returned - spent;
+        if (bonus > cap)
+            bonus = cap;
+        return pool + bonus - spent;
     }
 
     private static decimal DrugGradeCost(string name)
