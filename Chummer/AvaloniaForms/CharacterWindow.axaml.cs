@@ -8448,6 +8448,7 @@ public partial class CharacterWindow : Window
     private static List<WeaponMountPart> _weaponMounts;
     private static List<WeaponMountModInfo> _weaponMountMods;
     private static List<LifestyleQualityInfo> _lifestyleQualities;
+    private static Dictionary<string, List<LifestyleFreeGrid>> _lifestyleFreeGrids;
 
     private sealed class LifestyleQualityInfo
     {
@@ -8487,7 +8488,7 @@ public partial class CharacterWindow : Window
         {
             string name = node.Element("name")?.Value ?? string.Empty;
             string category = node.Element("category")?.Value ?? string.Empty;
-            if (name.Length == 0 || (category != "Positive" && category != "Negative"))
+            if (name.Length == 0 || (category != "Positive" && category != "Negative" && !category.StartsWith("Entertainment", StringComparison.Ordinal)))
                 continue;
             LifestyleQualityInfo info = new LifestyleQualityInfo
             {
@@ -8540,6 +8541,57 @@ public partial class CharacterWindow : Window
                 }
             }
             _lifestyleQualities.Add(info);
+        }
+        if (_lifestyleFreeGrids == null)
+            _lifestyleFreeGrids = new Dictionary<string, List<LifestyleFreeGrid>>();
+        XElement lifestyles = root.Element("lifestyles");
+        if (lifestyles == null)
+            return;
+        foreach (XElement lifestyle in lifestyles.Elements("lifestyle"))
+        {
+            string id = lifestyle.Element("id")?.Value ?? string.Empty;
+            XElement grids = lifestyle.Element("freegrids");
+            if (id.Length == 0 || grids == null)
+                continue;
+            List<LifestyleFreeGrid> list = new List<LifestyleFreeGrid>();
+            foreach (XElement grid in grids.Elements("freegrid"))
+            {
+                string gridName = grid.Value == null ? string.Empty : grid.Value.Trim();
+                if (gridName.Length == 0)
+                    continue;
+                string extra = grid.Attribute("select") == null ? string.Empty : grid.Attribute("select").Value;
+                list.Add(new LifestyleFreeGrid { Name = gridName, Extra = extra ?? string.Empty });
+            }
+            if (list.Count > 0)
+                _lifestyleFreeGrids[id] = list;
+        }
+    }
+
+    private sealed class LifestyleFreeGrid
+    {
+        public string Name = string.Empty;
+        public string Extra = string.Empty;
+    }
+
+    private static void AddLifestyleFreeGrids(CharacterFile character, CharacterNode lifestyle, string lifestyleId)
+    {
+        if (_lifestyleFreeGrids == null || lifestyleId.Length == 0 || !_lifestyleFreeGrids.TryGetValue(lifestyleId, out List<LifestyleFreeGrid> grids))
+            return;
+        foreach (LifestyleFreeGrid grid in grids)
+        {
+            LifestyleQualityInfo info = null;
+            foreach (LifestyleQualityInfo candidate in _lifestyleQualities)
+            {
+                if (candidate.Name == grid.Name)
+                {
+                    info = candidate;
+                    break;
+                }
+            }
+            if (info == null)
+                character.AddLifestyleQuality(lifestyle, string.Empty, grid.Name, "Entertainment - Asset", grid.Extra, "0", string.Empty, string.Empty, 0, true, string.Empty, string.Empty);
+            else
+                character.AddLifestyleQuality(lifestyle, info.Id, info.Name, info.Category, grid.Extra, info.Cost, info.Multiplier, info.BaseMultiplier, info.Lp, true, info.Source, info.Page);
         }
     }
 
@@ -8665,7 +8717,7 @@ public partial class CharacterWindow : Window
     private Control LifestyleQualityLine(CharacterFile character, CharacterNode lifestyle, CharacterNode quality, ListBox list, Action refresh)
     {
         string label = LifestyleQualityLabel(quality);
-        if (LifestyleQualityFree(quality) || (quality.Field("category") != "Positive" && quality.Field("category") != "Negative"))
+        if (LifestyleQualityFree(quality) || !LifestyleQualityManaged(quality))
             return new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(16, 2, 0, 0) };
         Grid row = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,72"), Margin = new Thickness(16, 2, 0, 0) };
         AddCell(row, new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center }, 0);
@@ -8674,10 +8726,10 @@ public partial class CharacterWindow : Window
         CharacterNode captured = quality;
         remove.Click += (_, __) =>
         {
-            decimal before = LifestyleMonthlyBase(capturedLifestyle);
+            decimal before = LifestylePricedMonthly(character, capturedLifestyle);
             if (captured.Element.Parent != null)
                 captured.Element.Remove();
-            decimal after = LifestyleMonthlyBase(capturedLifestyle);
+            decimal after = LifestylePricedMonthly(character, capturedLifestyle);
             SpendNuyen(character, (before - after) * LifestyleMonths(capturedLifestyle), refresh);
             BindPurchases(list, character, PurchaseKind.Lifestyle);
         };
@@ -8724,11 +8776,11 @@ public partial class CharacterWindow : Window
             if (extra == null)
                 return;
         }
-        decimal before = LifestyleMonthlyBase(lifestyle);
+        decimal before = LifestylePricedMonthly(character, lifestyle);
         CharacterNode added = character.AddLifestyleQuality(lifestyle, chosen.Id, chosen.Name, chosen.Category, extra, chosen.Cost, chosen.Multiplier, chosen.BaseMultiplier, chosen.Lp, chosen.Free, chosen.Source, chosen.Page);
         if (added == null)
             return;
-        decimal after = LifestyleMonthlyBase(lifestyle);
+        decimal after = LifestylePricedMonthly(character, lifestyle);
         SpendNuyen(character, (before - after) * LifestyleMonths(lifestyle), refresh);
         BindPurchases(list, character, PurchaseKind.Lifestyle);
     }
@@ -8870,7 +8922,7 @@ public partial class CharacterWindow : Window
             Button remove = new Button { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
             remove.Click += (_, __) =>
             {
-                decimal nuyen = kind == PurchaseKind.Lifestyle ? LifestyleMonthlyBase(captured) * LifestyleMonths(captured) : PurchasePrice(kind, captured);
+                decimal nuyen = kind == PurchaseKind.Lifestyle ? LifestylePricedMonthly(character, captured) * LifestyleMonths(captured) : PurchasePrice(kind, captured);
                 if (kind == PurchaseKind.Weapon)
                     nuyen += WeaponAccessoryRefund(captured);
                 if (kind == PurchaseKind.Armor)
@@ -8929,7 +8981,11 @@ public partial class CharacterWindow : Window
                 added = character.AddDrug(selected.Id, selected.Name, selected.Category, choice.Quantity, choice.Cost, choice.Grade, selected.MaxRating, threshold, selected.Addiction, selected.Vectors, selected.Avail, selected.Source, selected.Page);
             }
             else if (kind == PurchaseKind.Lifestyle)
+            {
                 added = character.AddLifestyle(selected.Id, selected.Name, choice.Cost, (int)choice.Quantity, selected.Dice, selected.Lp, selected.Multiplier, selected.Source, selected.Page);
+                if (added != null)
+                    AddLifestyleFreeGrids(character, added, selected.Id);
+            }
             else
             {
                 added = character.AddVehicle(selected.Id, selected.Name, selected.Category, selected.Handling, selected.Accel, selected.Speed, selected.Pilot, selected.Body, selected.Armor, selected.Sensor, selected.Seats, selected.Avail, choice.Cost, selected.Source, selected.Page);
@@ -9206,28 +9262,75 @@ public partial class CharacterWindow : Window
         decimal monthly = LifestyleMonthlyBase(lifestyle);
         if (lifestyle.Field("trustfund") != "True")
             monthly *= 1 + LifestyleMetatypePercent(character, lifestyle) / 100;
-        return monthly;
+        decimal raw = DecimalOf(lifestyle.Field("cost"));
+        decimal multiplier = 1;
+        decimal baseMultiplier = 1;
+        decimal flat = 0;
+        foreach (CharacterNode quality in lifestyle.Children("lifestylequalities", "lifestylequality"))
+        {
+            if (!LifestyleQualityPriced(quality) || !LifestyleQualityLater(quality))
+                continue;
+            decimal part = DecimalOf(quality.Field("multiplier"));
+            if (part != 0)
+                multiplier *= 1 + part / 100;
+            decimal basePart = DecimalOf(quality.Field("basemultiplier"));
+            if (basePart != 0)
+                baseMultiplier *= 1 + basePart / 100;
+            flat += CyberwareFormula(quality.Field("cost"), 0);
+        }
+        if (multiplier != 1)
+            monthly *= multiplier;
+        monthly += flat;
+        if (baseMultiplier != 1)
+            monthly += raw * (baseMultiplier - 1);
+        return monthly < 0 ? 0 : monthly;
+    }
+
+    private static decimal LifestyleServiceExtra(CharacterFile character, CharacterNode lifestyle)
+    {
+        decimal pre = LifestyleMonthlyBase(lifestyle);
+        decimal factor = lifestyle.Field("trustfund") == "True" ? 1 : 1 + LifestyleMetatypePercent(character, lifestyle) / 100;
+        return LifestyleShown(character, lifestyle) - pre * factor;
+    }
+
+    private static decimal LifestylePricedMonthly(CharacterFile character, CharacterNode lifestyle)
+    {
+        return LifestyleMonthlyBase(lifestyle) + LifestyleServiceExtra(character, lifestyle);
     }
 
     private static decimal LifestyleMonthlyBase(CharacterNode lifestyle)
     {
-        decimal monthly = DecimalOf(lifestyle.Field("cost"));
+        decimal raw = DecimalOf(lifestyle.Field("cost"));
         decimal baseMultiplier = 1;
+        decimal assetMultiplier = 1;
+        decimal assetFlat = 0;
         decimal otherMultiplier = 1;
-        decimal flat = 0;
+        decimal otherFlat = 0;
         foreach (CharacterNode quality in lifestyle.Children("lifestylequalities", "lifestylequality"))
         {
-            if (!LifestyleQualityPriced(quality))
+            if (!LifestyleQualityPriced(quality) || LifestyleQualityLater(quality))
                 continue;
             decimal basePart = DecimalOf(quality.Field("basemultiplier"));
             if (basePart != 0)
                 baseMultiplier *= 1 + basePart / 100;
-            decimal part = DecimalOf(quality.Field("multiplier"));
-            if (part != 0)
-                otherMultiplier *= 1 + part / 100;
-            flat += CyberwareFormula(quality.Field("cost"), 0);
+            if (LifestyleQualityAsset(quality))
+            {
+                decimal part = DecimalOf(quality.Field("multiplier"));
+                if (part != 0)
+                    assetMultiplier *= 1 + part / 100;
+                assetFlat += CyberwareFormula(quality.Field("cost"), 0);
+            }
+            else
+            {
+                decimal part = DecimalOf(quality.Field("multiplier"));
+                if (part != 0)
+                    otherMultiplier *= 1 + part / 100;
+                otherFlat += CyberwareFormula(quality.Field("cost"), 0);
+            }
         }
-        monthly = monthly * baseMultiplier * otherMultiplier + flat;
+        decimal monthly = raw * baseMultiplier;
+        monthly = monthly * assetMultiplier + assetFlat;
+        monthly = monthly * otherMultiplier + otherFlat;
         return monthly < 0 ? 0 : monthly;
     }
 
@@ -9235,8 +9338,24 @@ public partial class CharacterWindow : Window
     {
         if (quality.Field("free") == "True" || quality.Field("lifestylequalitysource") == "BuiltIn")
             return false;
+        return LifestyleQualityManaged(quality);
+    }
+
+    private static bool LifestyleQualityManaged(CharacterNode quality)
+    {
         string category = quality.Field("category");
-        return category == "Positive" || category == "Negative";
+        return category == "Positive" || category == "Negative" || category.StartsWith("Entertainment", StringComparison.Ordinal);
+    }
+
+    private static bool LifestyleQualityAsset(CharacterNode quality)
+    {
+        return quality.Field("category").IndexOf("Asset", StringComparison.Ordinal) >= 0;
+    }
+
+    private static bool LifestyleQualityLater(CharacterNode quality)
+    {
+        string category = quality.Field("category");
+        return category.StartsWith("Entertainment", StringComparison.Ordinal) && category.IndexOf("Asset", StringComparison.Ordinal) < 0;
     }
 
     private static bool LifestyleQualityFree(CharacterNode quality)
@@ -9421,6 +9540,7 @@ public partial class CharacterWindow : Window
         _weaponMounts = new List<WeaponMountPart>();
         _weaponMountMods = new List<WeaponMountModInfo>();
         _lifestyleQualities = new List<LifestyleQualityInfo>();
+        _lifestyleFreeGrids = new Dictionary<string, List<LifestyleFreeGrid>>();
         LoadPurchaseFile("armor.xml", "armors", "armor", _armor, _armorCategories, true, false);
         LoadPurchaseFile("weapons.xml", "weapons", "weapon", _weapons, _weaponCategories, true, true);
         LoadPurchaseFile("drugs.xml", "drugs", "drug", _drugs, _drugCategories, false, false);
