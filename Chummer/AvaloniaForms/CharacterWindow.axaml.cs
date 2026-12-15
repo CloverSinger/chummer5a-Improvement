@@ -8488,7 +8488,7 @@ public partial class CharacterWindow : Window
         {
             string name = node.Element("name")?.Value ?? string.Empty;
             string category = node.Element("category")?.Value ?? string.Empty;
-            if (name.Length == 0 || (category != "Positive" && category != "Negative" && !category.StartsWith("Entertainment", StringComparison.Ordinal)))
+            if (name.Length == 0 || (category != "Positive" && category != "Negative" && category != "Contracts" && !category.StartsWith("Entertainment", StringComparison.Ordinal)))
                 continue;
             LifestyleQualityInfo info = new LifestyleQualityInfo
             {
@@ -9145,7 +9145,15 @@ public partial class CharacterWindow : Window
         else
         {
             line.Append("  ");
-            line.Append(LifestyleCostText(character, item));
+            decimal shown = LifestyleShown(character, item);
+            string monthly = LifestyleCostText(character, item);
+            line.Append(monthly);
+            if (monthly == PointText(shown))
+            {
+                line.Append("/month  ");
+                line.Append(PointText(shown * 12));
+                line.Append("/year");
+            }
             int months = Count(item.Field("months"));
             if (months <= 0)
                 months = 1;
@@ -9283,7 +9291,27 @@ public partial class CharacterWindow : Window
         monthly += flat;
         if (baseMultiplier != 1)
             monthly += raw * (baseMultiplier - 1);
-        return monthly < 0 ? 0 : monthly;
+        if (monthly < 0)
+            monthly = 0;
+        monthly += LifestyleContractCost(lifestyle);
+        return monthly;
+    }
+
+    private static decimal LifestyleContractCost(CharacterNode lifestyle)
+    {
+        decimal total = 0;
+        foreach (CharacterNode quality in lifestyle.Children("lifestylequalities", "lifestylequality"))
+        {
+            if (!LifestyleQualityPriced(quality) || !LifestyleQualityContract(quality))
+                continue;
+            total += CyberwareFormula(quality.Field("cost").Replace(" div ", " / ", StringComparison.OrdinalIgnoreCase), 0);
+        }
+        string increment = lifestyle.Field("increment");
+        if (string.Equals(increment, "Week", StringComparison.OrdinalIgnoreCase))
+            total /= 4.34812m;
+        else if (string.Equals(increment, "Day", StringComparison.OrdinalIgnoreCase))
+            total /= 4.34812m * 7;
+        return total;
     }
 
     private static decimal LifestyleServiceExtra(CharacterFile character, CharacterNode lifestyle)
@@ -9308,7 +9336,7 @@ public partial class CharacterWindow : Window
         decimal otherFlat = 0;
         foreach (CharacterNode quality in lifestyle.Children("lifestylequalities", "lifestylequality"))
         {
-            if (!LifestyleQualityPriced(quality) || LifestyleQualityLater(quality))
+            if (!LifestyleQualityPriced(quality) || LifestyleQualityLater(quality) || LifestyleQualityContract(quality))
                 continue;
             decimal basePart = DecimalOf(quality.Field("basemultiplier"));
             if (basePart != 0)
@@ -9344,7 +9372,12 @@ public partial class CharacterWindow : Window
     private static bool LifestyleQualityManaged(CharacterNode quality)
     {
         string category = quality.Field("category");
-        return category == "Positive" || category == "Negative" || category.StartsWith("Entertainment", StringComparison.Ordinal);
+        return category == "Positive" || category == "Negative" || category == "Contracts" || category.StartsWith("Entertainment", StringComparison.Ordinal);
+    }
+
+    private static bool LifestyleQualityContract(CharacterNode quality)
+    {
+        return quality.Field("category") == "Contracts";
     }
 
     private static bool LifestyleQualityAsset(CharacterNode quality)
